@@ -1,0 +1,91 @@
+import {RuleError} from '../src/sync-model.ts'
+export const ADS_SCOPE='https://www.googleapis.com/auth/adwords'
+export interface AdsEnv {DB:D1Database;GOOGLE_ADS_ENABLED?:string;ADS_TOKEN_KEY?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_ADS_DEVELOPER_TOKEN?:string}
+export type Grant={access:string;refresh?:string;expires:number}
+export type TokenResponse={access_token?:string;refresh_token?:string;expires_in?:number;scope?:string;id_token?:string}
+type Identity={user_id:string;email:string;subject:string}
+type Credential=Identity&{encrypted:string}
+export const configured=(e:AdsEnv)=>e.GOOGLE_ADS_ENABLED==='true'&&/^[a-fA-F0-9]{64}$/.test(e.ADS_TOKEN_KEY||'')&&!!e.GOOGLE_CLIENT_ID&&!!e.GOOGLE_CLIENT_SECRET
+export const hasScope=(scope?:string)=>typeof scope==='string'&&scope.split(/\s+/).includes(ADS_SCOPE)
+const enc=new TextEncoder()
+const key=async(hex:string)=>crypto.subtle.importKey('raw',Uint8Array.from(hex.match(/../g)!,v=>parseInt(v,16)),{name:'AES-GCM'},false,['encrypt','decrypt'])
+const aad=(i:Identity)=>enc.encode(JSON.stringify([i.user_id,i.email,i.subject]))
+const b64=(x:Uint8Array)=>btoa(String.fromCharCode(...x))
+const un64=(s:string)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
+export async function seal(hex:string,i:Identity,g:Grant){const iv=crypto.getRandomValues(new Uint8Array(12));return b64(iv)+'.'+b64(new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(i)},await key(hex),enc.encode(JSON.stringify(g)))))}
+export async function unseal(hex:string,i:Identity,s:string):Promise<Grant>{const [iv,data]=s.split('.');return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(iv),additionalData:aad(i)},await key(hex),un64(data))))}
+const credential=(e:AdsEnv,id:string)=>e.DB.prepare('SELECT a.* FROM ads_credentials a JOIN google_identities g ON a.user_id=g.user_id AND a.email=g.email AND a.subject=g.subject WHERE a.user_id=?').bind(id).first<Credential>()
+const erase=(e:AdsEnv,id:string)=>e.DB.prepare('DELETE FROM ads_credentials WHERE user_id=?').bind(id).run()
+export async function saveGrant(e:AdsEnv,i:Identity,t:TokenResponse){
+ if(!configured(e)||!hasScope(t.scope)||!t.access_token)return false
+ const old=await credential(e,i.user_id);let refresh=t.refresh_token
+ if(!refresh&&old&&old.email===i.email&&old.subject===i.subject){try{refresh=(await unseal(e.ADS_TOKEN_KEY!,i,old.encrypted)).refresh}catch{}}
+ const g={access:t.access_token,refresh,expires:Date.now()+Math.max(0,Number(t.expires_in)||0)*1000}
+ await e.DB.prepare('INSERT INTO ads_credentials VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,subject=excluded.subject,encrypted=excluded.encrypted').bind(i.user_id,i.email,i.subject,await seal(e.ADS_TOKEN_KEY!,i,g)).run()
+ return true
+}
+export async function connection(e:AdsEnv,id:string){if(!configured(e))return {configured:false,connected:false};const row=await credential(e,id);if(!row)return {configured:true,connected:false};try{const g=await unseal(e.ADS_TOKEN_KEY!,row,row.encrypted);return {configured:true,connected:!!g.refresh||g.expires>Date.now()+60000}}catch{return {configured:true,connected:false}}}
+export async function disconnect(e:AdsEnv,id:string){await erase(e,id)}
+export async function accessToken(e:AdsEnv,id:string):Promise<string>{
+ if(!configured(e))throw new RuleError('Google Ads API is not configured. Contact your admin.',503)
+ const row=await credential(e,id);if(!row)throw new RuleError('Connect Google Ads with your own Google account.',409)
+ let g:Grant;try{g=await unseal(e.ADS_TOKEN_KEY!,row,row.encrypted)}catch{throw new RuleError('Google Ads connection needs reconnection.',409)}
+ if(g.expires>Date.now()+60000)return g.access
+ if(!g.refresh)throw new RuleError('Google Ads permission expired. Reconnect Google Ads.',409)
+ const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:e.GOOGLE_CLIENT_ID!,client_secret:e.GOOGLE_CLIENT_SECRET!,grant_type:'refresh_token',refresh_token:g.refresh})})
+ const t=await r.json<TokenResponse&{error?:string}>()
+ if(!r.ok||!t.access_token||t.scope&&!hasScope(t.scope)){if(t.error==='invalid_grant'||t.scope&&!hasScope(t.scope)){await e.DB.prepare('DELETE FROM ads_credentials WHERE user_id=? AND encrypted=?').bind(id,row.encrypted).run();throw new RuleError('Google Ads permission expired or was revoked. Reconnect.',409)}throw new RuleError('Google Ads authorization temporarily unavailable.',502)}
+ const next={access:t.access_token,refresh:t.refresh_token||g.refresh,expires:Date.now()+Number(t.expires_in||0)*1000}
+ const result=await e.DB.prepare('UPDATE ads_credentials SET encrypted=? WHERE user_id=? AND encrypted=?').bind(await seal(e.ADS_TOKEN_KEY!,row,next),id,row.encrypted).run()
+ if(!result.meta.changes)throw new RuleError('Google Ads connection changed. Sync again.',409)
+ return next.access
+}
+import type {Account,Conversion} from '../src/ads-types.ts'
+type SearchResult={results?:any[];nextPageToken?:string}
+const idOk=(id:unknown):id is string=>typeof id==='string'&&/^\d{10}$/.test(id)
+const base='https://googleads.googleapis.com/v26'
+const CUSTOMER='SELECT customer.id, customer.descriptive_name, customer.manager, customer.currency_code, customer.time_zone, customer.status FROM customer LIMIT 1'
+const CLIENTS='SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager, customer_client.currency_code, customer_client.time_zone, customer_client.status, customer_client.level FROM customer_client'
+const CONVERSIONS='SELECT conversion_action.id, conversion_action.name, conversion_action.status, conversion_action.type, conversion_action.category, conversion_action.app_id, conversion_action.firebase_settings.event_name, conversion_action.google_analytics_4_settings.event_name, conversion_action.primary_for_goal, conversion_action.counting_type, conversion_action.value_settings.default_value, conversion_action.value_settings.always_use_default_value, conversion_action.owner_customer FROM conversion_action'
+function account(c:any,via=''):Account|null {const id=String(c?.id||'');return idOk(id)?{id,name:c.descriptiveName||id,manager:c.manager===true,currency:c.currencyCode||'',timeZone:c.timeZone||'',status:c.status||'UNKNOWN',via}:null}
+export class AdsReader{
+ private calls=0
+ constructor(privateToken:string,developerToken?:string,transport:typeof fetch=fetch){this.token=privateToken;this.developerToken=developerToken;this.transport=transport}
+ private token:string;private developerToken?:string;private transport:typeof fetch
+ private async request(path:string,body?:object,via?:string):Promise<any>{
+  if(++this.calls>38)throw new RuleError('Sync request limit reached; results may be incomplete.',429)
+  const headers:Record<string,string>={Authorization:'Bearer '+this.token}
+  if(this.developerToken)headers['developer-token']=this.developerToken
+  if(via)headers['login-customer-id']=via
+  if(body)headers['Content-Type']='application/json'
+  let r:Response;try{r=await this.transport(base+path,{method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})})}catch{throw new RuleError('Google Ads could not be reached. Retry later.',502)}
+  if(!r.ok){if(r.status===401)throw new RuleError('Google Ads authorization expired. Reconnect.',409);if(r.status===403)throw new RuleError('Google Ads denied access. Check account sharing, API project access and OAuth consent.',403);if(r.status===429)throw new RuleError('Google Ads API quota reached. Retry later.',429);throw new RuleError('Google Ads API request failed (HTTP '+r.status+'). Check API access and version.',502)}
+  return r.json()
+ }
+ private async search(id:string,query:string,via='',pages=2):Promise<{rows:any[];truncated:boolean}>{
+  if(!idOk(id)||via&&!idOk(via))throw new RuleError('Invalid customer ID')
+  let next='',rows:any[]=[]
+  for(let p=0;p<pages;p++){const r:SearchResult=await this.request('/customers/'+id+'/googleAds:search',{query,...(next?{pageToken:next}:{})},via);rows.push(...(r.results||[]));next=r.nextPageToken||'';if(!next)break}
+  return {rows,truncated:!!next}
+ }
+ async accounts(){
+  const response=await this.request('/customers:listAccessibleCustomers')
+  const direct:string[]=[...new Set<string>((response.resourceNames||[]).map((s:string)=>s.split('/')[1]).filter(idOk))]
+  const found=new Map<string,Account>();const warnings:string[]=[]
+  if(direct.length>20)warnings.push('Only the first 20 directly shared accounts were checked in this sync.')
+  const roots:Account[]=[]
+  for(const id of direct.slice(0,20)){try{const r=await this.search(id,CUSTOMER,'',1);const a=account(r.rows[0]?.customer);if(a){found.set(a.id,a);if(a.manager)roots.push(a)}else warnings.push('Account '+id+' returned no details.')}catch{warnings.push('Account '+id+' could not be read. Check access.')}}
+  if(roots.length>6)warnings.push('Only the first 6 manager hierarchies were checked.')
+  for(const root of roots.slice(0,6)){try{const r=await this.search(root.id,CLIENTS,root.id,2);for(const row of r.rows){const a=account(row.customerClient,root.id);if(a&&!found.has(a.id))found.set(a.id,a)}if(r.truncated)warnings.push('Manager '+root.id+' has more accounts than this sync can display.')}catch{warnings.push('Manager '+root.id+' hierarchy could not be read.')}}
+  return {accounts:[...found.values()].sort((a,b)=>Number(a.manager)-Number(b.manager)||a.name.localeCompare(b.name)),warnings}
+ }
+ async conversions(id:string){
+  if(!idOk(id))throw new RuleError('Invalid customer ID')
+  const {accounts,warnings}=await this.accounts()
+  const a=accounts.find(x=>x.id===id)
+  if(!a)throw new RuleError('This Google Ads account could not be verified for your signed-in email.',403)
+  const r=await this.search(id,CONVERSIONS,a.via,3)
+  const conversions:Conversion[]=r.rows.flatMap(row=>{const c=row.conversionAction;if(!c?.id)return [];return [{id:String(c.id),name:c.name||String(c.id),status:c.status||'UNKNOWN',type:c.type||'UNKNOWN',category:c.category||'UNKNOWN',appId:c.appId||'',event:c.firebaseSettings?.eventName||c.googleAnalytics4Settings?.eventName||'',primary:c.primaryForGoal===true,counting:c.countingType||'',defaultValue:typeof c.valueSettings?.defaultValue==='number'?c.valueSettings.defaultValue:null,alwaysDefault:typeof c.valueSettings?.alwaysUseDefaultValue==='boolean'?c.valueSettings.alwaysUseDefaultValue:null,owner:c.ownerCustomer||''}]})
+  return {accountId:id,conversions,warnings:[...warnings,...(r.truncated?['More conversions exist than this sync can display.']:[])]}
+ }
+}
