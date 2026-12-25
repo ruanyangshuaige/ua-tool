@@ -1,0 +1,7 @@
+# Production roadmap after V1.4
+
+V1.4 implements actual Google identity (OAuth code+PKCE, signed Google ID token, verified email), server whitelist, role/grant authorization, D1 backed state and server-generated audit. It is a shared test workspace, not a real Ads automation service. No Cloudflare Access required. The data tier uses small entity JSON records, global revision conflict detection, 30s idle refresh. Public static login assets contain no private workspace data.
+
+Before real Ads usage, review security and harden resource schemas/validation, session management, rate limits, log retention/backup, data isolation and operational alerting. Real Ads OAuth is distinct from login; use user-specific Google Ads authorization, server-side encrypted refresh credentials, developer token, never expose credentials in frontend. Validate Google Ads actual account roles and manager hierarchies, account grants, conversion event eligibility, ad asset dimensions and status. Use authorized local/test accounts, validate_only, paused creation and explicit approval before actual spend. Add private R2 original assets if required and choose plan/budget explicitly. Use durable job processing with idempotency, per-item response, retry/reconciliation and server audit; dashboard metrics deferred.
+
+Current constraints: thumbnail metadata in D1; original files local IndexedDB, no shared original uploads. No production Google Ads connection or real ads spend. Existing V1.3 data does not migrate. Free-tier limits apply; no paid services configured.
