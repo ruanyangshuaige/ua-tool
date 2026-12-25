@@ -1,13 +1,10 @@
-# V1.3 test results — 25 Dec 2026
-
-- TypeScript / Vite production build: PASS.
-- Node business/model: 14/14 PASS (12 prior cases + normalized email access, inactive/unlisted user, explicit revoke, migration from legacy ID grants).
-- Chromium email sync: PASS (unknown email blocked; direct email sign-in case-insensitive, seed account scope, Sync, reload, share and revoke, audit, admin role does not grant implicit Ads account access, no-account screen).
-- Chromium text wrap: PASS (logical assets preserved, no horizontal overflow, 30/90 limits, overlength feedback, max count, save).
-- Chromium original wizard / management: PASS (standard, bulk, custom GEO, conversion, images/folder, YouTube, template, jobs, audit persistence, permissions, themes; no page errors).
-- Chromium quick flow: PASS (clear draft, matrix, multiple ad groups, copy structure, review; no viewport overflow).
-- Chromium IAA: PASS (CPI / ROAS distinct conversion roles, auto selection, missing actions block, optional targets, matrix/bulk).
-- Local launcher Python server: HTTP 200 on 127.0.0.1:4179 using production build (Linux environment); Windows .bat has not been executed on a Windows host.
-- Visual inspection: My Ads accounts table at 1280 × 800.
-- Cloudflare deployment ZIP: verified archive integrity and root index.html/assets; actual Cloudflare account deployment not performed.
-- Demo only, editable account-level mock grants; no real Google OAuth / Ads API / MCC / Ads roles, no shared backend, no secure authentication. No real campaigns, billing or Google/Cloudflare service changes.
+# UA Tool V1.4 — tests
+- TypeScript frontend and Worker, Vite production build: PASS.
+- 20/20 Node model/security tests: V1.3 behavior, permissions, normalized email, grants, visibility, guarded mutations, references, Google signed JWT issuer/audience/nonce/expiry/email verification, tamper rejection.
+- V1.3 regression: 5/5 Chromium workflows on explicitly compiled local-only demo mode (email mock, text wrap, full wizard, quick bulk, IAA).
+- Local Worker/D1: schema applied, unauthenticated requests rejected, missing Google config fails closed, cross-origin mutations denied, scoped UA payload and write rules, revision conflict, independent browser sessions share data, server-owned audit, grants revoked by disabling user, logout.
+- Local D1 tests use synthetic session rows inserted by fixture script into local database only. No dev bypass is present in Worker code. Google signature verification tested with generated RSA key. Real OAuth exchange with Google and remote Cloudflare deploy not exercised (requires user's client ID/secret, database and deployed domain).
+- Wrangler local runtime on development host required a test-environment-only os.networkInterfaces fallback to start; no such override in app or deploy code.
+- Production frontend no mock sign-in. Actual Ads actions remain simulated. D1 stores thumbnails and metadata, not original images. Existing V1.3 local state is not auto-migrated.
+- Real local D1-backed Chromium wizard: also created seed campaigns through Review/Confirm simulation, verified the other session sees created campaigns and cleared drafts, and verified server audit. PASS.
+- npm ci --dry-run in isolated directory: lockfile resolves without errors. No production credentials, D1 ID or secrets included.
