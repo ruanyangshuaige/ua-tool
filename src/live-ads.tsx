@@ -12,7 +12,7 @@ async function call<T>(path:string,body?:object,signal?:AbortSignal):Promise<T>{
  return v
 }
 const fmtId=(id:string)=>id.replace(/^(\d{3})(\d{3})(\d{4})$/,'$1-$2-$3')
-export function LiveAds({email,localDemo,onPlan}:{email:string;localDemo:boolean;onPlan?:(id:string)=>void}){
+export function LiveAds({email,localDemo,onPlan,onDisconnected}:{email:string;localDemo:boolean;onPlan?:(id:string)=>void;onDisconnected?:()=>void}){
  const [status,setStatus]=useState<Status|null>(null),[data,setData]=useState<Accounts|null>(null),[convs,setConvs]=useState<Conversions|null>(null),[selected,setSelected]=useState(''),[err,setErr]=useState(''),[convErr,setConvErr]=useState(''),[busy,setBusy]=useState(false),[convBusy,setConvBusy]=useState(false),[refresh,setRefresh]=useState(0),[search,setSearch]=useState(''),[app,setApp]=useState(''),[conversionQuery,setConversionQuery]=useState(''),[disconnecting,setDisconnecting]=useState(false)
  useEffect(()=>{
   if(localDemo||disconnecting)return
@@ -28,7 +28,7 @@ export function LiveAds({email,localDemo,onPlan}:{email:string;localDemo:boolean
   void call<Conversions>('conversions',{customerId:selected},abort.signal).then(v=>{if(!abort.signal.aborted){setConvs(v);const ids=[...new Set(v.conversions.map(c=>c.appId).filter(Boolean))];if(ids.length===1)setApp(ids[0])}}).catch(e=>{if(!abort.signal.aborted)setConvErr(e.message)}).finally(()=>{if(!abort.signal.aborted)setConvBusy(false)})
   return()=>abort.abort()
  },[selected,disconnecting,refresh])
- const disconnect=async()=>{if(!confirm('Disconnect Google Ads for '+email+'?'))return;setDisconnecting(true);setData(null);setSelected('');setConvs(null);try{await call('disconnect',{});setStatus({configured:true,connected:false})}catch(e){setErr((e as Error).message)}finally{setDisconnecting(false)}}
+ const disconnect=async()=>{if(!confirm('Disconnect Google Ads for '+email+'?'))return;setDisconnecting(true);setData(null);setSelected('');setConvs(null);try{await call('disconnect',{});setStatus({configured:true,connected:false});onDisconnected?.()}catch(e){setErr((e as Error).message)}finally{setDisconnecting(false)}}
  const filtered=data?.accounts.filter(a=>(a.name+' '+a.id+' '+fmtId(a.id)).toLowerCase().includes(search.toLowerCase()))||[]
  const current=data?.accounts.find(a=>a.id===selected)
  const apps=[...new Set((convs?.conversions||[]).map(c=>c.appId).filter(Boolean))].sort()

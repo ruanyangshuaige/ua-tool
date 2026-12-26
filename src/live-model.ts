@@ -1,3 +1,4 @@
+import {appSuggestion} from './live-preferences.ts'
 import type {Account as AdsAccount,Conversion as AdsConversion} from './ads-types.ts'
 import type {State,User,Application,Conversion,Campaign} from './model.ts'
 import {emptyState,authorizeChanges,RuleError,type Change} from './sync-model.ts'
@@ -13,7 +14,7 @@ export function catalogState(cat:Catalog,user:User,shared:State,prior?:State):St
  if(cat.account.manager||cat.account.status!=='ENABLED')throw new RuleError('Choose an enabled advertiser account, not an MCC or disabled account.',400)
  const account=liveAccountId(cat.account.id)
  const packages=new Set([...cat.appIds,...cat.conversions.filter(c=>c.type==='GOOGLE_PLAY_DOWNLOAD'||c.type.startsWith('FIREBASE_ANDROID')||c.type.startsWith('GOOGLE_ANALYTICS_4')).map(c=>c.appId)].filter(android))
- const apps:Application[]=[...packages].sort().map(pkg=>{const old=prior?.apps.find(a=>a.packageName===pkg)||shared.apps.find(a=>a.packageName===pkg);return {id:appId(pkg),packageName:pkg,code:old?.code||'',name:old?.name||pkg,available:true}})
+ const apps:Application[]=[...packages].sort().map(pkg=>{const old=prior?.apps.find(a=>a.packageName===pkg)||shared.apps.find(a=>a.packageName===pkg);return {id:appId(pkg),packageName:pkg,code:old?.code||'',name:old?.name||pkg,available:true,...appSuggestion(cat.account.name,cat.conversions.find(c=>c.appId===pkg&&eligibleInstall(c))?.name||'',pkg,packages.size===1)}})
  // Retain previously used app aliases only as unavailable references, never select them for a new plan.
  for(const old of prior?.apps||[])if(!packages.has(old.packageName)&&[...prior!.draft,...prior!.campaigns,...prior!.templates.flatMap(t=>t.campaigns)].some(c=>c.app===old.id))apps.push({...old,available:false})
  const conversions:Conversion[]=[]

@@ -26,7 +26,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:
 }}]}))
 try{
  const db=await mf.getD1Database('DB')
- const sql=(await Promise.all(['0001_workspace.sql','0002_ads_read.sql','0003_live_builder.sql'].map(x=>readFile('migrations/'+x,'utf8')))).join('\n')
+ const sql=(await Promise.all(['0001_workspace.sql','0002_ads_read.sql','0003_live_builder.sql','0004_live_ui_preferences.sql'].map(x=>readFile('migrations/'+x,'utf8')))).join('\n')
  for(const line of sql.split('\n').filter(x=>x.trim()&&!x.trim().startsWith('--')).join('\n').split(';').filter(x=>x.trim()))await db.prepare(line).run()
  const seed=execFileSync(process.execPath,['--experimental-strip-types','tests/seed-local.ts'],{encoding:'utf8'}).trim()
  for(const line of seed.split('\n'))await db.prepare(line).run()
@@ -36,6 +36,15 @@ try{
  const a=await call(1,id);assert.equal(a.status,200,JSON.stringify(a));assert.equal(a.body.state.accounts[0].id,'ads:'+id)
  assert.equal((await call(2,id)).status,403)
  const b=await call(2,other);assert.equal(b.status,200,JSON.stringify(b));assert.equal(b.body.state.accounts[0].id,'ads:'+other)
+ const preference=async(who,body)=>{const r=await mf.dispatchFetch('http://localhost/api/live/preferences',{method:body?'POST':'GET',headers:{Origin:'http://localhost','Content-Type':'application/json',Cookie:'ua_session='+String(who).repeat(64)},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,body:await r.json()}}
+ const pref={customerId:id,appId:a.body.state.apps[0].id,strategy:'Roas',targetEnabled:true,cpiBid:'0.2',roasBid:'73'}
+ assert.equal((await preference(0)).status,401)
+ assert.equal((await preference(1,pref)).status,200)
+ assert.deepEqual((await preference(1)).body.preferences,[pref])
+ assert.deepEqual((await preference(2)).body.preferences,[])
+ assert.equal((await preference(2,pref)).status,403)
+ assert.equal((await preference(1,{...pref,appId:'adsapp:com.other.app'})).status,403)
+ assert.equal((await preference(1,{...pref,cpiBid:'-1'})).status,400)
  const s=a.body.state,account=s.accounts[0].id,app=s.apps[0].id,row=newCampaign({account,app,type:'Roas',bid:'70',...autoBidding(s.conversions,account,app,'Roas')})
  const saved=await call(1,id,[{kind:'draft',id:row.id,value:row}],a.body.revision);assert.equal(saved.status,200,JSON.stringify(saved));assert.equal(saved.body.state.draft.length,1)
  assert.equal((await call(1,id,[{kind:'draft',id:row.id,value:row}],a.body.revision)).status,409)

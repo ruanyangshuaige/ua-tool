@@ -10,7 +10,7 @@ async function request(id:string,body:object={}):Promise<Snap>{
 export function useLiveWorkspace(shared:ReturnType<typeof useWorkspace>,id:string,onExit:()=>void){
  const [s,render]=useState<State>(emptyState),[loading,setLoading]=useState(true),[error,setError]=useState(''),[saveState,setSaveState]=useState('Opening verified account…'),[warnings,setWarnings]=useState<string[]>([])
  const latest=useRef(s),base=useRef<Snap|null>(null),timer=useRef<number|undefined>(undefined),busy=useRef(false),blocked=useRef(false),dirty=useRef(false),active=useRef(true),paused=useRef(false)
- const install=(snap:Snap,state=snap.state)=>{base.current=snap;latest.current=state;render(state);dirty.current=diff(snap.state,state).length>0;if(snap.warnings.length)setWarnings(snap.warnings);setSaveState(dirty.current?'Changes pending':'Private plan saved to D1')}
+ const install=(snap:Snap,state=snap.state)=>{base.current=snap;latest.current=state;render(state);dirty.current=diff(snap.state,state).length>0;setWarnings(snap.warnings);setSaveState(dirty.current?'Changes pending':'Private plan saved to D1')}
  const schedule=()=>{clearTimeout(timer.current);timer.current=window.setTimeout(()=>void flush(),500)}
  const flush=async():Promise<boolean>=>{
   clearTimeout(timer.current)
@@ -23,6 +23,7 @@ export function useLiveWorkspace(shared:ReturnType<typeof useWorkspace>,id:strin
   finally{busy.current=false;if(dirty.current&&!blocked.current&&active.current)schedule()}
  }
  const refresh=async()=>{
+  if(!id){setLoading(false);setSaveState('No verified account selected');return}
   if(busy.current){setError('Wait for the current operation.');return}
   if(dirty.current&&!confirm('Discard unsaved edits and reload the verified account?'))return
   busy.current=true;clearTimeout(timer.current);setLoading(!base.current);setError('');setWarnings([])

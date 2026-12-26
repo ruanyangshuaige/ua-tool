@@ -1,3 +1,4 @@
+import {validPreference} from '../src/live-preferences'
 import {liveBuilder} from './live-builder'
 import {ADS_SCOPE,configured,saveGrant,connection,disconnect,accessToken,AdsReader,type AdsEnv,type TokenResponse} from './ads'
 import {verifyGoogleToken,type GoogleIdentity} from './google'
@@ -91,6 +92,23 @@ async function api(req:Request,env:Env):Promise<Response>{
   if(id){const result=await client.conversions(id);await auth(req,env);await auditStmt(env.DB,user.email,'Read Google Ads conversions','Google Ads',null,{count:result.conversions.length,partial:result.warnings.length>0}).run();return json(result)}
   const result=await client.accounts();await auth(req,env);await auditStmt(env.DB,user.email,'Sync Google Ads accounts (live)','Google Ads',null,{count:result.accounts.length,partial:result.warnings.length>0}).run();return json(result)
  }
+ if(path==='/api/live/preferences'&&req.method==='GET'){
+  const rows=await env.DB.prepare('SELECT data FROM live_ui_preferences WHERE user_id=? AND email=? ORDER BY updated_at DESC').bind(user.id,user.email).all<{data:string}>()
+  return json({preferences:rows.results.map(r=>JSON.parse(r.data)).filter(validPreference)})
+ }
+ if(path==='/api/live/preferences'&&req.method==='POST'){
+  const raw=await req.text();if(raw.length>2048)throw new RuleError('Preference too large',413)
+  let p:any;try{p=JSON.parse(raw)}catch{throw new RuleError('Invalid JSON')}
+  if(!validPreference(p))throw new RuleError('Invalid preferences')
+  if(!(await connection(env,user.id)).connected)throw new RuleError('Connect Google Ads first',409)
+  const row=await env.DB.prepare('SELECT data FROM live_builder WHERE user_id=? AND email=? AND customer_id=?').bind(user.id,user.email,p.customerId).first<{data:string}>()
+  const state:State|undefined=row?JSON.parse(row.data):undefined
+  if(!state||state.accounts[0]?.id!=='ads:'+p.customerId||p.appId&&!state.apps.some(a=>a.id===p.appId&&a.available!==false))throw new RuleError('Open verified account/app first',403)
+  await auth(req,env)
+  const {customerId,appId,strategy,targetEnabled,cpiBid,roasBid}=p
+  await env.DB.prepare('INSERT INTO live_ui_preferences VALUES (?,?,?,?,?) ON CONFLICT(user_id,email,customer_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').bind(user.id,user.email,customerId,JSON.stringify({customerId,appId,strategy,targetEnabled,cpiBid,roasBid}),Date.now()).run()
+  return json({ok:true})
+ }
  if(path==='/api/live/builder'&&req.method==='POST'){
   const raw=await req.text();if(new TextEncoder().encode(raw).length>MAX_BODY)throw new RuleError('Update exceeds 2 MB',413)
   let body:any;try{body=JSON.parse(raw)}catch{throw new RuleError('Invalid JSON')}
@@ -111,7 +129,7 @@ async function api(req:Request,env:Env):Promise<Response>{
   for(const {kind,id,value} of changes){
    const old=(state[kind] as any[]).find(v=>idOf(kind,v)===id)
    statements.push(value===null?env.DB.prepare('DELETE FROM workspace_items WHERE kind=? AND id=?').bind(kind,id):env.DB.prepare('INSERT INTO workspace_items (kind,id,data) VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').bind(kind,id,JSON.stringify(value)))
-   if(kind==='users'&&old){const next=value as User|null;if(!next||!next.active||next.email!==old.email||next.role!==old.role)statements.push(env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));if(!next||!next.active||next.email!==old.email)statements.push(env.DB.prepare('DELETE FROM ads_credentials WHERE user_id=?').bind(id));if(!next||next.email!==old.email){statements.push(env.DB.prepare('DELETE FROM google_identities WHERE user_id=?').bind(id));statements.push(env.DB.prepare('DELETE FROM live_builder WHERE user_id=?').bind(id))}}
+   if(kind==='users'&&old){const next=value as User|null;if(!next||!next.active||next.email!==old.email||next.role!==old.role)statements.push(env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));if(!next||!next.active||next.email!==old.email)statements.push(env.DB.prepare('DELETE FROM ads_credentials WHERE user_id=?').bind(id));if(!next||next.email!==old.email){statements.push(env.DB.prepare('DELETE FROM google_identities WHERE user_id=?').bind(id));statements.push(env.DB.prepare('DELETE FROM live_builder WHERE user_id=?').bind(id));statements.push(env.DB.prepare('DELETE FROM live_ui_preferences WHERE user_id=?').bind(id))}}
    statements.push(auditStmt(env.DB,current.email,(value===null?'Delete ':old?'Update ':'Create ')+kind,id,old,value))
   }
   try{await env.DB.batch(statements)}catch(e){const m=await env.DB.prepare('SELECT revision FROM workspace_meta WHERE id=1').first<{revision:number}>();if(m?.revision!==revision)throw new RuleError('Another UA changed the workspace. Refresh and retry.',409);throw e}

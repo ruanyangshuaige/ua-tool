@@ -1,8 +1,10 @@
-# UA Tool V1.6 — Live-data campaign planning (simulation only)
+# UA Tool V1.6.1 — Live-data campaign planning (simulation only)
 
 React/Vite/TypeScript/Tailwind + Cloudflare Workers/D1. V1.4 keeps V1.3's campaign builder, CPI/ROAS IAA, automatic conversion selection, naming, bulk campaigns and groups, text wrap, custom GEO, creative library/folder images/YouTube, templates, resources, theme, account sync and history. Google sign-in is real. V1.5 reads real Ads accounts and conversion actions using the signed-in UA’s OAuth grant. Existing simulation data remains separate. No Ads mutation endpoints, paid Cloudflare service, external DB, or R2.
 
 ## Deploy on the existing GitHub/Workers project
+**Existing V1.6:** Follow **docs/UPDATE-V1.6.1-VI.md**; run migration 0004 first. Keep the existing production Wrangler config, credentials, and database.
+
 **Existing V1.5:** Follow **docs/UPDATE-V1.6-VI.md**. Run migration 0003 before deploying. Do not replace your production Wrangler config or OAuth credentials. V1.5 setup guide is historical. **Existing V1.4:** Follow **docs/UPDATE-V1.5-VI.md**, then migration 0003. Keep the current production D1 UUID and Worker config; apply migration 0002, enable Google Ads API and scope on the existing OAuth project, add ADS_TOKEN_KEY + GOOGLE_ADS_ENABLED. Do not publish credentials. Previous deployment guide is historical.
 
 ## Data and authentication
@@ -41,3 +43,6 @@ Per-UA encrypted Ads grant (AES-256-GCM with identity-bound authenticated data) 
 ## V1.6 Live Campaign Builder
 
 Open an enabled Ads advertiser from Accounts & conversions. The existing four-step wizard loads verified package IDs and eligible install / ad revenue conversions for that account. Live plans are saved separately per user and actual account in D1, with read-only Google metadata revalidated when opened, stale, or before simulated campaign saves. No mutate or validate_only. Shared demo resources remain unchanged; copy additional shared presets into the private plan as necessary. See docs/UPDATE-V1.6-VI.md for updated migration, security limits, tests and deployment.
+
+## V1.6.1 – Live-first workflow
+Production opens Create campaigns with the signed-in UA's verified Ads accounts; no demo fallback. Select an enabled advertiser directly in Setup. The most recent account, app and bidding defaults are saved per approved identity in D1 (migration 0004). New aliases can be suggested from a single-app account name; the UA must confirm naming. The displayed package remains the real verified package. Optional Demo mode is accessed under Settings and resets to live on reload. Existing D1 plans, whitelist, presets and audit are retained. All campaign actions remain simulations. See docs/UPDATE-V1.6.1-VI.md.
