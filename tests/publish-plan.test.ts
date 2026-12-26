@@ -40,6 +40,11 @@ test('original bytes are required and verified, shared image/video deduplicated'
  await assert.rejects(()=>makePlan(s,input,targets),/Original image missing/)
  input.images[id]=Buffer.from(bytes).toString('base64')
  const p=await makePlan(s,input,targets);assert.equal(p.operations.filter(x=>x.assetOperation).length,2)
+ const assets=p.operations.slice(0,2).map(op=>op.assetOperation.create)
+ assert.equal(assets[0].type,'IMAGE');assert.equal(assets[0].name,'UA Image '+id.slice(0,32))
+ assert.equal(assets[1].type,'YOUTUBE_VIDEO');assert.equal(assets[1].name,'UA YouTube abcdefghijk')
+ for(const op of p.operations.filter(op=>op.adGroupAdOperation)){const ad=(op.adGroupAdOperation.create.ad as any).appAd;assert.deepEqual(ad.images,[{asset:assets[0].resourceName}]);assert.deepEqual(ad.youtubeVideos,[{asset:assets[1].resourceName}])}
+ assert.equal(p.labels[0].kind,'asset');assert.equal(p.labels[1].kind,'asset')
  input.images[id]=Buffer.from([255,216,255,1,1,2]).toString('base64');await assert.rejects(()=>makePlan(s,input,targets),/hash mismatch/)
 })
 test('existing campaign only creates PAUSED groups and ads, no campaign or budget change',async()=>{

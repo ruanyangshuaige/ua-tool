@@ -57,10 +57,10 @@ export async function makePlan(s:State,input:PublishInput,targets:{geo:Record<st
     if(await digest(bytes)!==img.id)fail('Original image hash mismatch: '+img.name)
     const jpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255,png=bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71
     if(!jpeg&&!png)fail('Only original JPEG/PNG images supported')
-    ref=next('assets');op('asset',{resourceName:ref,imageAsset:{data}},img.name);imageRefs.set(img.id,ref)
+    ref=next('assets');op('asset',{resourceName:ref,name:'UA Image '+img.id.slice(0,32),type:'IMAGE',imageAsset:{data}},img.name);imageRefs.set(img.id,ref)
    }images.push({asset:ref})
   }
-  for(const url of lines(c.videos)){const video=youtubeId(url)!;let ref=videoRefs.get(video);if(!ref){ref=next('assets');op('asset',{resourceName:ref,youtubeVideoAsset:{youtubeVideoId:video}},'YouTube '+video);videoRefs.set(video,ref)}youtubeVideos.push({asset:ref})}
+  for(const url of lines(c.videos)){const video=youtubeId(url)!;let ref=videoRefs.get(video);if(!ref){ref=next('assets');op('asset',{resourceName:ref,name:'UA YouTube '+video,type:'YOUTUBE_VIDEO',youtubeVideoAsset:{youtubeVideoId:video}},'YouTube '+video);videoRefs.set(video,ref)}youtubeVideos.push({asset:ref})}
   return {headlines:textLines(c.headlines).map(text=>({text})),descriptions:textLines(c.descriptions).map(text=>({text})),images,youtubeVideos}
  }
  async function addGroup(parent:string,g:{name:string;creativeId:string},campaign:PublishSummary['campaigns'][number]){
@@ -104,7 +104,9 @@ export async function makePlan(s:State,input:PublishInput,targets:{geo:Record<st
  if(!operations.length||operations.length>400||summary.campaigns.reduce((n,c)=>n+c.groups.length,0)>50)fail('Split into batches of at most 15 campaigns, 50 ad groups, 400 total operations')
  if(new Set(claims).size!==claims.length)fail('Duplicate names or draft IDs in batch')
  summary.operations=operations.length
- return {operations,labels,summary,claims,draftIds:rows.map(c=>c.id)}
+ // Create every media asset before any campaign/ad operation refers to it. Keep labels aligned with results.
+ const ordered=operations.map((operation,i)=>({operation,label:labels[i]})).sort((a,b)=>Number(!a.operation.assetOperation)-Number(!b.operation.assetOperation))
+ return {operations:ordered.map(x=>x.operation),labels:ordered.map(x=>x.label),summary,claims,draftIds:rows.map(c=>c.id)}
 }
 export function receipts(result:any,labels:OperationLabel[]):PublishReceipt[]{
  const entries=result?.mutateOperationResponses
