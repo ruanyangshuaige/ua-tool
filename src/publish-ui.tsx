@@ -1,3 +1,4 @@
+import {appImageCheck,encodedImageDimensions} from './image-spec'
 import {useEffect,useRef,useState} from 'react'
 import {Button} from './components/ui/button'
 import {AlertCircle,ShieldCheck,CheckCircle2,RefreshCw,X,ExternalLink,Plus,Trash2} from 'lucide-react'
@@ -14,7 +15,7 @@ async function originals(s:State,mode:PublishMode){
  const ids=[...new Set(groups.map(g=>g.creativeId))]
  const images:Record<string,string>={}
  let size=0
- for(const id of ids){const creative=s.creatives.find(c=>c.id===id);if(!creative)throw Error('Creative is missing. Select a valid creative set.');for(const img of creative.images){if(images[img.id])continue;let file:Blob;try{file=await originalImage(img.id)}catch{throw Error('Missing original: '+img.name+'. Re-upload the same image file from this browser in Creative Library.')}size+=file.size;if(size>PUBLISH_IMAGE_LIMIT)throw Error('Original images exceed 8 MiB for one batch. Select fewer campaigns/groups.');images[img.id]=await imageBase64(file)}}
+ for(const id of ids){const creative=s.creatives.find(c=>c.id===id);if(!creative)throw Error('Creative is missing. Select a valid creative set.');for(const img of creative.images){if(images[img.id])continue;let file:Blob;try{file=await originalImage(img.id)}catch{throw Error('Missing original: '+img.name+'. Re-upload the same image file from this browser in Creative Library.')}const dims=encodedImageDimensions(new Uint8Array(await file.arrayBuffer()));const reason=dims?appImageCheck(dims.width,dims.height).error:'Cannot read image dimensions';if(reason)throw Error(creative.name+' / '+img.name+': '+reason+'. Replace the image in Creative Library.');size+=file.size;if(size>PUBLISH_IMAGE_LIMIT)throw Error('Original images exceed 8 MiB for one batch. Select fewer campaigns/groups.');images[img.id]=await imageBase64(file)}}
  return images
 }
 const counts=(j:PublishJob)=>j.summary.campaigns.reduce((n,c)=>n+c.groups.length,0)
@@ -30,12 +31,14 @@ export function RealPublishDialog({customerId,state,initialMode,save,onClose,onJ
  const [mode,setMode]=useState(initialMode),[nonPolitical,setNonPolitical]=useState(false),[confirm,setConfirm]=useState(false),[phase,setPhase]=useState<'idle'|'validating'|'validated'|'creating'|'done'|'unknown'>('idle'),[err,setErr]=useState(''),[job,setJob]=useState<PublishJob|null>(null),[enabled,setEnabled]=useState<boolean|null>(null),[restoring,setRestoring]=useState(false),[restoreMessage,setRestoreMessage]=useState('')
  const payload=useRef<(PublishInput&{expectedRevision:number})|null>(null),lock=useRef(false)
  const busy=phase==='validating'||phase==='creating',groupTotal=mode.kind==='campaigns'?state.draft.filter(x=>mode.draftIds.includes(x.id)).reduce((n,c)=>n+c.groups.length,0):mode.groups.length
+ const selectedGroups=mode.kind==='campaigns'?state.draft.filter(c=>mode.draftIds.includes(c.id)).flatMap(c=>c.groups):mode.groups
+ const imageIssues=state.creatives.filter(c=>selectedGroups.some(g=>g.creativeId===c.id)).flatMap(c=>c.images.flatMap(i=>{const reason=appImageCheck(i.width,i.height).error;return reason?[c.name+' / '+i.name+': '+reason]:[]}))
  const validSelection=mode.kind==='campaigns'?mode.draftIds.length>0&&mode.draftIds.length<=15&&groupTotal<=50:mode.groups.length>0&&mode.groups.length<=30
  useEffect(()=>{let alive=true;call<{writeEnabled:boolean}>('status').then(x=>{if(alive)setEnabled(x.writeEnabled)}).catch(e=>{if(alive)setErr(e.message)});return()=>{alive=false}},[])
  useEffect(()=>{if(phase!=='creating')return;const before=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',before);return()=>window.removeEventListener('beforeunload',before)},[phase])
  const restore=async(files:FileList)=>{setRestoring(true);setRestoreMessage('');const groups=mode.kind==='campaigns'?state.draft.filter(c=>mode.draftIds.includes(c.id)).flatMap(c=>c.groups):mode.groups;const expected=new Set(state.creatives.filter(c=>groups.some(g=>g.creativeId===c.id)).flatMap(c=>c.images.map(i=>i.id)));let count=0;const failed:string[]=[];for(const file of Array.from(files)){try{await restoreOriginal(file,expected);count++}catch(e){failed.push(file.name+': '+(e as Error).message)}}setRestoreMessage(count+' original file(s) restored. '+failed.slice(0,4).join(' · '));setRestoring(false)}
  const validate=async()=>{
-  if(lock.current||restoring||!nonPolitical||!validSelection)return
+  if(lock.current||restoring||!nonPolitical||!validSelection||imageIssues.length)return
   lock.current=true;setPhase('validating');setErr('');setJob(null);setConfirm(false)
   try{const expectedRevision=await save(),images=await originals(state,mode),body:PublishInput&{expectedRevision:number}={customerId,mode,images,nonPolitical:true,expectedRevision};const result=await call<{job:PublishJob;writeEnabled:boolean}>('validate',body);payload.current=body;setJob(result.job);setEnabled(result.writeEnabled);setPhase('validated')}
   catch(e){payload.current=null;setErr((e as Error).message);setPhase('idle')}finally{lock.current=false}
@@ -54,6 +57,7 @@ export function RealPublishDialog({customerId,state,initialMode,save,onClose,onJ
  {enabled===false&&<div className="notice warning"><AlertCircle size={18}/> Real creation disabled for your email. You can still run Google validation.</div>}
  {phase==='idle'&&<>
  {mode.kind==='campaigns'?<div><div className="section-top"><h3>Select saved drafts</h3><small>{mode.draftIds.length} / 15 campaigns · {groupTotal} / 50 groups</small></div><div className="publish-select-list">{state.draft.map(c=><label className="check-row" key={c.id}><input type="checkbox" checked={mode.draftIds.includes(c.id)} onChange={e=>setMode({...mode,draftIds:e.target.checked?[...mode.draftIds,c.id]:mode.draftIds.filter(x=>x!==c.id)})}/><div><strong>{campaignName(c,state)}</strong><small>{c.type} · {c.budget}/day · {c.groups.length} groups</small></div><span className="badge">PAUSED</span></label>)}</div></div>:<div><h3>{mode.groups.length} new ad groups in campaign {mode.campaignId}</h3>{mode.groups.map(g=><div className="review-row" key={g.id}><span>{g.name}</span><small>{state.creatives.find(c=>c.id===g.creativeId)?.name}</small><span className="badge">PAUSED</span></div>)}</div>}
+ {imageIssues.length>0&&<div className="publish-errors" role="alert"><strong>Replace invalid images in Creative Library before validation:</strong>{imageIssues.map((x,i)=><div key={i}>{x}</div>)}</div>}
  <label className="checkline"><input type="checkbox" checked={nonPolitical} onChange={e=>setNonPolitical(e.target.checked)}/> I confirm this batch contains no EU political advertising.</label><small>Batch limit: 15 campaigns, 50 groups, 400 operations, 8 MiB original images. Select a smaller batch if assets are large.</small>
  </>}
  {phase==='validating'&&<div className="notice" role="status"><RefreshCw size={18}/> Saving drafts, reading original images, resolving GEO/language and validating with Google Ads…</div>}
@@ -64,7 +68,7 @@ export function RealPublishDialog({customerId,state,initialMode,save,onClose,onJ
  {phase==='unknown'&&<div className="notice warning">The tool will not automatically retry. Open the real job history and check Google Ads first.</div>}
  </div><div className="modal-foot">
  <Button variant="outline" disabled={busy} onClick={onClose}>{phase==='done'||phase==='unknown'?'Close':'Cancel'}</Button>
- {phase==='idle'&&<Button disabled={!nonPolitical||!validSelection||busy||restoring} onClick={validate}><ShieldCheck size={16}/> Validate on Google Ads</Button>}
+ {phase==='idle'&&<Button disabled={!nonPolitical||!validSelection||busy||restoring||imageIssues.length>0} onClick={validate}><ShieldCheck size={16}/> Validate on Google Ads</Button>}
  {phase==='validated'&&<><Button variant="outline" onClick={()=>{setPhase('idle');setJob(null);setConfirm(false);payload.current=null}}>Edit selection / revalidate</Button><Button disabled={!confirm||!enabled} onClick={create}>Create paused on Google Ads</Button></>}
  {(phase==='done'||phase==='unknown')&&<><Button variant="outline" onClick={onJobs}>Real job history</Button>{phase==='done'&&job?.status==='CREATED'&&mode.kind==='campaigns'&&onRemove&&<Button onClick={()=>onRemove(mode.draftIds)}>Remove published drafts & view jobs</Button>}</>}
  </div></section></div>

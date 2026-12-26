@@ -1,3 +1,4 @@
+import {appImageCheck,encodedImageDimensions} from '../src/image-spec.ts'
 import {campaignName,validateCampaigns,validateCreative,lines,textLines,youtubeId,type State,type Campaign,type Creative} from '../src/model.ts'
 import {RuleError} from '../src/sync-model.ts'
 import {PUBLISH_IMAGE_LIMIT,type PublishInput,type PublishSummary,type PublishReceipt,type ExistingCampaign} from '../src/publish-types.ts'
@@ -57,6 +58,7 @@ export async function makePlan(s:State,input:PublishInput,targets:{geo:Record<st
     if(await digest(bytes)!==img.id)fail('Original image hash mismatch: '+img.name)
     const jpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255,png=bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71
     if(!jpeg&&!png)fail('Only original JPEG/PNG images supported')
+    const dims=encodedImageDimensions(bytes);const reason=dims?appImageCheck(dims.width,dims.height).error:'Cannot read original PNG/JPEG dimensions';if(reason)fail(c.name+' / '+img.name+': '+reason+'. Replace the image in Creative Library.')
     ref=next('assets');op('asset',{resourceName:ref,name:'UA Image '+img.id.slice(0,32),type:'IMAGE',imageAsset:{data}},img.name);imageRefs.set(img.id,ref)
    }images.push({asset:ref})
   }
