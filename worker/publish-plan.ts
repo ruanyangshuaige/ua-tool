@@ -1,5 +1,5 @@
 import {appImageCheck,encodedImageDimensions} from '../src/image-spec.ts'
-import {campaignName,validateCampaigns,validateCreative,lines,textLines,youtubeId,type State,type Campaign,type Creative} from '../src/model.ts'
+import {creativeMatchesPackage,campaignName,validateCampaigns,validateCreative,lines,textLines,youtubeId,type State,type Campaign,type Creative} from '../src/model.ts'
 import {RuleError} from '../src/sync-model.ts'
 import {PUBLISH_IMAGE_LIMIT,type PublishInput,type PublishSummary,type PublishReceipt,type ExistingCampaign} from '../src/publish-types.ts'
 export type Operation=Record<string,{create:Record<string,unknown>}>
@@ -67,7 +67,7 @@ export async function makePlan(s:State,input:PublishInput,targets:{geo:Record<st
  }
  async function addGroup(parent:string,g:{name:string;creativeId:string},campaign:PublishSummary['campaigns'][number]){
   const name=safeName(g.name),unique=parent+'|'+name.toLowerCase();if(groupNames.has(unique))fail('Duplicate ad group name: '+name);groupNames.add(unique)
-  const c=creativeFor(g.creativeId),appAd=await assets(c),ref=next('adGroups')
+  const c=creativeFor(g.creativeId);if(!creativeMatchesPackage(c,campaign.app))fail('Creative belongs to a different app: '+c.name);const appAd=await assets(c),ref=next('adGroups')
   op('adGroup',{resourceName:ref,name,campaign:parent,status:'PAUSED'},name)
   // App campaign ads cannot be paused independently. Both parent layers are forced PAUSED for new campaigns; existing parent requires new group PAUSED.
   op('adGroupAd',{adGroup:ref,status:'ENABLED',ad:{appAd}},name+' · app ad')

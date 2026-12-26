@@ -72,3 +72,10 @@ test('existing campaign only creates PAUSED groups and ads, no campaign or budge
  assert.equal(p.summary.campaigns[0].budget,'Unchanged');assert(!p.operations.some(x=>x.campaignOperation||x.campaignBudgetOperation))
 })
 test('malformed mutation success response is not treated as created',()=>{assert.throws(()=>receipts({},[{kind:'campaign',name:'A'}]));assert.deepEqual(receipts({mutateOperationResponses:[{campaignResult:{resourceName:'customers/1234567890/campaigns/123'}}]},[{kind:'campaign',name:'A'}]),[{kind:'campaign',name:'A',resourceName:'customers/1234567890/campaigns/123'}])})
+
+test('publish blocks a creative tagged to another app for new and existing campaigns',async()=>{
+ const {s,input}=fixture();s.creatives[0].appPackage='com.other.app'
+ await assert.rejects(()=>makePlan(s,input,targets),/different app/)
+ input.mode={kind:'groups',campaignId:'111',groups:[{id:'g1',name:'New',creativeId:'creative1'}]}
+ await assert.rejects(()=>makePlan(s,input,{geo:{},lang:{}},{id:'111',name:'Existing',status:'PAUSED',app:pkg}),/different app/)
+})

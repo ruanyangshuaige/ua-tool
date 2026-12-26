@@ -9,3 +9,13 @@ test('draft modification, create campaign, server-owned audit and job identity',
 test('server rejects removing in-use resource and full state reset cannot revoke own admin',()=>{const s=initialState(),u=s.users[0];assert.throws(()=>authorizeChanges(s,u,[{kind:'accounts',id:'account1',value:null}]),/references/);assert.throws(()=>authorizeChanges(s,u,[{kind:'users',id:u.id,value:{...u,active:false}}]),/identity\/role/)})
 import {verifyGoogleToken} from '../worker/google.ts'
 test('Google ID-token signature, issuer, audience, nonce, expiry and verified email are enforced',async()=>{const key=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);const jwk={...await crypto.subtle.exportKey('jwk',key.publicKey),kid:'test-key'};const enc=(x:unknown)=>Buffer.from(JSON.stringify(x)).toString('base64url');const now=Date.now()/1000;const claims={iss:'https://accounts.google.com',aud:'client',sub:'google-sub',email:'ua@gmail.com',email_verified:true,iat:now,exp:now+100,nonce:'nonce'};const sign=async(c:any)=>{const text=enc({alg:'RS256',kid:'test-key'})+'.'+enc(c);return text+'.'+Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key.privateKey,new TextEncoder().encode(text))).toString('base64url')};const good=await sign(claims);assert.equal((await verifyGoogleToken(good,'client','nonce',[jwk],now)).email,claims.email);for(const c of [{...claims,aud:'other'},{...claims,iss:'attacker'},{...claims,nonce:'other'},{...claims,email_verified:false},{...claims,exp:now-1}])await assert.rejects(verifyGoogleToken(await sign(c),'client','nonce',[jwk],now));await assert.rejects(verifyGoogleToken(good.slice(0,-5)+'abcde','client','nonce',[jwk],now))})
+
+test('creative app tag is optional and validated; an incomplete draft can be saved but never simulated as created',()=>{
+ const s=initialState(),u=s.users[0],cr=s.creatives[0]
+ assert.throws(()=>authorizeChanges(s,u,[{kind:'creatives',id:cr.id,value:{...cr,appPackage:42}}]),/Invalid creative app package/)
+ assert.equal(authorizeChanges(s,u,[{kind:'creatives',id:cr.id,value:{...cr,appPackage:s.apps[0].packageName}}]).next.creatives.find(c=>c.id===cr.id)?.appPackage,s.apps[0].packageName)
+ const row=newCampaign({groups:[{id:uid(),name:'Ad Group 01',creativeId:'',status:'Paused'}]})
+ const saved=authorizeChanges(s,u,[{kind:'draft',id:row.id,value:row}]).next
+ assert(saved.draft.some(c=>c.id===row.id))
+ assert.throws(()=>authorizeChanges(saved,u,[{kind:'draft',id:row.id,value:null},{kind:'campaigns',id:row.id,value:row}]),/Creative is in use or missing|Campaign validation failed/)
+})

@@ -61,6 +61,7 @@ export function authorizeChanges(s:State,user:User,input:unknown):{changes:Chang
    assert(changes.some(x=>x.kind==='campaigns'&&x.value!==null),'Job requires campaign update');v.user=user.email;v.date=new Date().toISOString();v.status='Completed'
   }
   if(v&&c.kind==='creatives'){
+   assert(v.appPackage===undefined||typeof v.appPackage==='string'&&v.appPackage.length<=170&&(v.appPackage===''||/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(v.appPackage)),'Invalid creative app package')
    assert(Array.isArray(v.images)&&v.images.length<=20&&v.images.every((i:any)=>i&&typeof i.id==='string'&&typeof i.name==='string'&&typeof i.preview==='string'&&i.preview.startsWith('data:image/jpeg;base64,')&&i.preview.length<100_000&&Number.isFinite(i.width)&&Number.isFinite(i.height)&&Number.isFinite(i.size)),'Invalid image thumbnail')
   }
   if(v&&c.kind==='markets')assert(typeof v.worldwide==='boolean','Invalid market')
@@ -70,7 +71,7 @@ export function authorizeChanges(s:State,user:User,input:unknown):{changes:Chang
  assert(next.users.some(u=>u.active&&u.role==='Admin'),'At least one active admin required')
  assert(new Set(next.accounts.map(a=>a.customerId)).size===next.accounts.length,'Customer ID already exists')
  const all=[...next.campaigns,...next.draft,...next.templates.flatMap(t=>t.campaigns)]
- for(const c of all){assert(next.accounts.some(a=>a.id===c.account)&&next.apps.some(a=>a.id===c.app)&&next.markets.some(a=>a.id===c.market),'Remove campaign references first');assert(c.groups.every(g=>next.creatives.some(cr=>cr.id===g.creativeId)),'Creative is in use or missing')}
+ for(const c of all){assert(next.accounts.some(a=>a.id===c.account)&&next.apps.some(a=>a.id===c.app)&&next.markets.some(a=>a.id===c.market),'Remove campaign references first');assert(c.groups.every(g=>next.creatives.some(cr=>cr.id===g.creativeId)||!g.creativeId&&next.draft.some(d=>d===c)),'Creative is in use or missing')}
  for(const c of next.conversions)assert(next.accounts.some(a=>a.id===c.account)&&next.apps.some(a=>a.id===c.app),'Conversion account or app missing')
  for(const c of changes.filter(x=>x.kind==='conversions'&&x.value===null))assert(!all.some(x=>x.installConversion===c.id||x.inAppConversions.includes(c.id)),'Conversion is in use')
  const managed=changes.filter(c=>c.kind==='campaigns'&&c.value).map(c=>c.value as State['campaigns'][number])
