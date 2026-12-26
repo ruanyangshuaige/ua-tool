@@ -1,8 +1,10 @@
-# UA Tool V1.6.1 — Live-data campaign planning (simulation only)
+# UA Tool V1.7 — Validate and create PAUSED Google Ads campaigns
 
 React/Vite/TypeScript/Tailwind + Cloudflare Workers/D1. V1.4 keeps V1.3's campaign builder, CPI/ROAS IAA, automatic conversion selection, naming, bulk campaigns and groups, text wrap, custom GEO, creative library/folder images/YouTube, templates, resources, theme, account sync and history. Google sign-in is real. V1.5 reads real Ads accounts and conversion actions using the signed-in UA’s OAuth grant. Existing simulation data remains separate. No Ads mutation endpoints, paid Cloudflare service, external DB, or R2.
 
 ## Deploy on the existing GitHub/Workers project
+**Existing V1.6.1:** Follow **docs/UPDATE-V1.7-VI.md**; apply migration 0005 before deployment. Real creation is disabled by default, then enabled via GOOGLE_ADS_WRITE_ENABLED and optional GOOGLE_ADS_WRITE_EMAILS. Previous version descriptions below are historical.
+
 **Existing V1.6:** Follow **docs/UPDATE-V1.6.1-VI.md**; run migration 0004 first. Keep the existing production Wrangler config, credentials, and database.
 
 **Existing V1.5:** Follow **docs/UPDATE-V1.6-VI.md**. Run migration 0003 before deploying. Do not replace your production Wrangler config or OAuth credentials. V1.5 setup guide is historical. **Existing V1.4:** Follow **docs/UPDATE-V1.5-VI.md**, then migration 0003. Keep the current production D1 UUID and Worker config; apply migration 0002, enable Google Ads API and scope on the existing OAuth project, add ADS_TOKEN_KEY + GOOGLE_ADS_ENABLED. Do not publish credentials. Previous deployment guide is historical.
@@ -46,3 +48,6 @@ Open an enabled Ads advertiser from Accounts & conversions. The existing four-st
 
 ## V1.6.1 – Live-first workflow
 Production opens Create campaigns with the signed-in UA's verified Ads accounts; no demo fallback. Select an enabled advertiser directly in Setup. The most recent account, app and bidding defaults are saved per approved identity in D1 (migration 0004). New aliases can be suggested from a single-app account name; the UA must confirm naming. The displayed package remains the real verified package. Optional Demo mode is accessed under Settings and resets to live on reload. Existing D1 plans, whitelist, presets and audit are retained. All campaign actions remain simulations. See docs/UPDATE-V1.6.1-VI.md.
+
+## V1.7 real paused creation
+Review > Validate & create on Google Ads. The server builds and validates a fixed atomic create-only request from verified saved drafts and original assets. Explicit confirmation, 10-minute validation hash, version checks, per-user authorization, duplicate locks, receipts and audit are mandatory. Campaign and ad group status are always PAUSED; existing campaign ad groups only add paused groups and ads. Conversion writes, real editing/enabling/deleting and dashboard metrics remain out of scope. See docs/UPDATE-V1.7-VI.md.

@@ -26,7 +26,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:
 }}]}))
 try{
  const db=await mf.getD1Database('DB')
- const sql=(await Promise.all(['0001_workspace.sql','0002_ads_read.sql','0003_live_builder.sql','0004_live_ui_preferences.sql'].map(x=>readFile('migrations/'+x,'utf8')))).join('\n')
+ const sql=(await Promise.all(['0001_workspace.sql','0002_ads_read.sql','0003_live_builder.sql','0004_live_ui_preferences.sql','0005_ads_publish.sql'].map(x=>readFile('migrations/'+x,'utf8')))).join('\n')
  for(const line of sql.split('\n').filter(x=>x.trim()&&!x.trim().startsWith('--')).join('\n').split(';').filter(x=>x.trim()))await db.prepare(line).run()
  const seed=execFileSync(process.execPath,['--experimental-strip-types','tests/seed-local.ts'],{encoding:'utf8'}).trim()
  for(const line of seed.split('\n'))await db.prepare(line).run()

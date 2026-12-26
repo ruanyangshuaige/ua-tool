@@ -1,3 +1,6 @@
+import type {Operation,OperationLabel} from './publish-plan.ts'
+import type {ExistingCampaign} from '../src/publish-types.ts'
+import {gaqlString} from './publish-plan.ts'
 import {RuleError} from '../src/sync-model.ts'
 export const ADS_SCOPE='https://www.googleapis.com/auth/adwords'
 export interface AdsEnv {DB:D1Database;GOOGLE_ADS_ENABLED?:string;ADS_TOKEN_KEY?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_ADS_DEVELOPER_TOKEN?:string}
@@ -79,7 +82,7 @@ export class AdsReader{
   for(const root of roots.slice(0,6)){try{const r=await this.search(root.id,CLIENTS,root.id,2);for(const row of r.rows){const a=account(row.customerClient,root.id);if(a&&!found.has(a.id))found.set(a.id,a)}if(r.truncated)warnings.push('Manager '+root.id+' has more accounts than this sync can display.')}catch{warnings.push('Manager '+root.id+' hierarchy could not be read.')}}
   return {accounts:[...found.values()].sort((a,b)=>Number(a.manager)-Number(b.manager)||a.name.localeCompare(b.name)),warnings}
  }
- private async verifiedAccount(id:string):Promise<{accounts:Account[];warnings:string[]}>{
+ async verifiedAccount(id:string):Promise<{accounts:Account[];warnings:string[]}>{
   const r=await this.request('/customers:listAccessibleCustomers')
   const direct:string[]=[...new Set<string>((r.resourceNames||[]).map((s:string)=>s.split('/')[1]).filter(idOk))]
   if(direct.includes(id)){const details=await this.search(id,CUSTOMER,'',1);const a=account(details.rows[0]?.customer);return {accounts:a?.id===id?[a]:[],warnings:[]}}
@@ -107,4 +110,54 @@ export class AdsReader{
   }
   return {accountId:id,account:a,appIds:[...new Set(appIds)],conversions,warnings:[...warnings,...(r.truncated?['More conversions exist than this sync can display.']:[])]}
  }
+ async resolveTargets(a:Account,geo:string[],lang:string[]){
+  const locations:Record<string,string>={},languages:Record<string,string>={}
+  if(geo.length){const result=await this.search(a.id,"SELECT geo_target_constant.country_code, geo_target_constant.resource_name, geo_target_constant.target_type, geo_target_constant.status FROM geo_target_constant WHERE geo_target_constant.target_type = 'Country' AND geo_target_constant.status = ENABLED AND geo_target_constant.country_code IN ("+geo.map(gaqlString).join(',')+")",a.via,1)
+   for(const x of result.rows){const g=x.geoTargetConstant;if(g?.status==='ENABLED'&&g.targetType==='Country'&&geo.includes(g.countryCode)){if(locations[g.countryCode]&&locations[g.countryCode]!==g.resourceName)throw new RuleError('Ambiguous country: '+g.countryCode);locations[g.countryCode]=g.resourceName}}
+   for(const code of geo)if(!locations[code])throw new RuleError('Unsupported GEO: '+code+'. Fix the market before validation.')
+  }
+  if(lang.length){const result=await this.search(a.id,'SELECT language_constant.name, language_constant.code, language_constant.resource_name FROM language_constant',a.via,1)
+   for(const name of lang){const matches=result.rows.map(x=>x.languageConstant).filter(x=>x&&(String(x.name).toLowerCase()===name.toLowerCase()||String(x.code).toLowerCase()===name.toLowerCase()));if(matches.length!==1)throw new RuleError('Unknown or ambiguous language: '+name);languages[name]=matches[0].resourceName}
+  }
+  return {geo:locations,lang:languages}
+ }
+ async appCampaigns(a:Account,campaignId?:string):Promise<ExistingCampaign[]>{
+  if(campaignId&&!/^\d{1,20}$/.test(campaignId))throw new RuleError('Invalid campaign ID')
+  const query="SELECT campaign.id, campaign.name, campaign.status, campaign.app_campaign_setting.app_id, campaign.app_campaign_setting.app_store FROM campaign WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status IN (PAUSED, ENABLED)"+(campaignId?' AND campaign.id = '+campaignId:' LIMIT 500')
+  const result=await this.search(a.id,query,a.via,1)
+  return result.rows.flatMap(x=>{const c=x.campaign;if(!c||!/^\d{1,20}$/.test(String(c.id))||!['PAUSED','ENABLED'].includes(c.status)||c.appCampaignSetting?.appStore!=='GOOGLE_APP_STORE'||!c.appCampaignSetting?.appId)return [];return [{id:String(c.id),name:String(c.name),status:c.status,app:c.appCampaignSetting.appId}]})
+ }
+ async checkNames(a:Account,names:string[],campaignId?:string){
+  if(!names.length)return
+  if(campaignId&&!/^\d{1,20}$/.test(campaignId))throw new RuleError('Invalid campaign ID')
+  const query=campaignId?"SELECT ad_group.name FROM ad_group WHERE campaign.id = "+campaignId+" AND ad_group.status != REMOVED AND ad_group.name IN ("+names.map(gaqlString).join(',')+")":"SELECT campaign.name FROM campaign WHERE campaign.status != REMOVED AND campaign.name IN ("+names.map(gaqlString).join(',')+")"
+  const result=await this.search(a.id,query,a.via,1)
+  const duplicates=result.rows.map(x=>x.campaign?.name||x.adGroup?.name).filter(Boolean)
+  if(duplicates.length||result.truncated)throw new RuleError('Name already exists in Google Ads: '+duplicates.join(', ').slice(0,1000)+'. Rename the draft or check Job history.',409)
+ }
+ // This method is used only by the authenticated publish service. No arbitrary proxy or update/remove operations.
+ async publish(a:Account,operations:Operation[],validateOnly:boolean,labels:OperationLabel[]=[]){
+  const allowed=new Set(['assetOperation','campaignBudgetOperation','campaignOperation','campaignCriterionOperation','adGroupOperation','adGroupAdOperation'])
+  if(!idOk(a.id)||a.manager||a.status!=='ENABLED'||a.via&&!idOk(a.via)||!operations.length||operations.length>400)throw new RuleError('Invalid verified publish account or operation count')
+  for(const op of operations){const keys=Object.keys(op);if(keys.length!==1||!allowed.has(keys[0])||Object.keys(op[keys[0]]).join(',')!=='create')throw new RuleError('Only supported create operations are allowed');if(['campaignOperation','adGroupOperation'].includes(keys[0])&&op[keys[0]].create.status!=='PAUSED')throw new RuleError('Safety check: new campaign/ad group must be PAUSED')}
+  const headers:Record<string,string>={Authorization:'Bearer '+this.token,'Content-Type':'application/json'}
+  if(this.developerToken)headers['developer-token']=this.developerToken
+  if(a.via)headers['login-customer-id']=a.via
+  let r:Response
+  try{r=await this.transport(base+'/customers/'+a.id+'/googleAds:mutate',{method:'POST',headers,body:JSON.stringify({mutateOperations:operations,validateOnly,partialFailure:false,responseContentType:'RESOURCE_NAME_ONLY'})})}catch{throw new PublishApiError('Network error. '+(validateOnly?'Validation was not completed.':'Creation result is unknown. Check Job history and Google Ads; do not retry.'),false)}
+  let data:any;try{data=await r.json()}catch{throw new PublishApiError('Google Ads returned an unreadable response (HTTP '+r.status+').',false)}
+  if(!r.ok||data?.error||data?.partialFailureError){
+   const details=(data?.error?.details||[]).flatMap((x:any)=>Array.isArray(x?.errors)?x.errors:[])
+   const errors=details.slice(0,15).map((e:any)=>{const index=e.location?.fieldPathElements?.find((f:any)=>f.fieldName==='mutate_operations'||f.fieldName==='mutateOperations')?.index;const label=Number.isInteger(index)?labels[index]:undefined;const path=(e.location?.fieldPathElements||[]).map((f:any)=>String(f.fieldName)+(f.index!==undefined?'['+f.index+']':'')).join('.');return (label?label.name+' ['+label.kind+'] · ':'')+(path?path+': ':'')+String(e.message||'Google Ads rejected operation').slice(0,250)+' '+Object.values(e.errorCode||{}).join(',')})
+   // Structured Google rejection of an atomic request is definitive; network/5xx/malformed outcome is not.
+   const definitive=[400,401,403,404,409,429].includes(r.status)&&!!data?.error&&typeof data.error.message==='string'
+   const reqId=r.headers.get('request-id')||''
+   throw new PublishApiError((errors.join('\n')||String(data?.error?.message||'Google Ads request failed (HTTP '+r.status+')')).slice(0,4000)+(reqId?'\nRequest ID: '+reqId:''),definitive)
+  }
+  if(!data||typeof data!=='object'||Array.isArray(data))throw new PublishApiError('Invalid Google Ads response.',false)
+  return data
+ }
+
 }
+
+export class PublishApiError extends Error{definitive:boolean;constructor(message:string,definitive:boolean){super(message);this.definitive=definitive}}

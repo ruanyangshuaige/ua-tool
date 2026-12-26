@@ -36,10 +36,11 @@ export function useLiveWorkspace(shared:ReturnType<typeof useWorkspace>,id:strin
   const next=typeof fn==='function'?fn(latest.current):fn
   latest.current=next;render(next);dirty.current=true;setSaveState('Changes pending');schedule()
  }
+ const saveForPublish=async()=>{if(!base.current||busy.current||blocked.current||!await flush()||!base.current)throw Error('Wait for the private plan to save or refresh before validation.');return base.current.revision}
  const leave=async(action=onExit)=>{if(busy.current){setError('Wait until the current operation finishes.');return}const ok=base.current&&!blocked.current?await flush():!dirty.current;if(!ok&&dirty.current&&!confirm('Discard unsaved private plan changes?'))return;action()}
  useEffect(()=>{active.current=true;void refresh();const unload=(e:BeforeUnloadEvent)=>{if(dirty.current){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',unload);return()=>{active.current=false;clearTimeout(timer.current);window.removeEventListener('beforeunload',unload)}},[])
  // shared identity / theme / audit reflect the real signed-in workspace, not client-controlled private data.
  const actor=shared.s.users.find(u=>u.id===shared.session)
  const visible={...s,users:actor?[actor]:[],audit:shared.s.audit}
- return {...shared,s:visible,setS,loading,error,saveState,refresh,sync:refresh,logout:()=>leave(()=>void shared.logout()),paused,warnings,leave}
+ return {...shared,s:visible,setS,loading,error,saveState,refresh,sync:refresh,logout:()=>leave(()=>void shared.logout()),paused,warnings,leave,saveForPublish}
 }

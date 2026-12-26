@@ -21,7 +21,7 @@ with sync_playwright() as p:
  page.get_by_role('button',name='Add group',exact=True).click()
  page.get_by_role('button',name='Review campaigns').click()
  page.get_by_text('Local validation passed.',exact=False).wait_for()
- page.get_by_role('button',name='Create campaigns',exact=True).last.click()
+ page.get_by_role('button',name='Simulate creation',exact=True).click()
  page.get_by_role('button',name='Confirm simulation').click()
  page.get_by_text('Private plan saved to D1',exact=True).first.wait_for()
  page.get_by_text('Create campaigns',exact=True).last.wait_for()

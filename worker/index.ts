@@ -1,10 +1,12 @@
+import {validatePublish,createPublish,publishHistory,existingCampaigns,writeEnabled,type PublishEnv} from './publish'
+import {PUBLISH_REQUEST_LIMIT} from '../src/publish-types'
 import {validPreference} from '../src/live-preferences'
 import {liveBuilder} from './live-builder'
 import {ADS_SCOPE,configured,saveGrant,connection,disconnect,accessToken,AdsReader,type AdsEnv,type TokenResponse} from './ads'
 import {verifyGoogleToken,type GoogleIdentity} from './google'
 import {initialState,normalizeEmail,emailList,validEmail,uid,type State,type User,type Audit} from '../src/model'
 import {emptyState,collections,idOf,visibleState,authorizeChanges,RuleError,type Snapshot,type Kind} from '../src/sync-model'
-interface Env extends AdsEnv{DB:D1Database;ASSETS:Fetcher;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;APP_ORIGIN?:string;BOOTSTRAP_ADMIN_EMAILS?:string}
+interface Env extends PublishEnv{DB:D1Database;ASSETS:Fetcher;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;APP_ORIGIN?:string;BOOTSTRAP_ADMIN_EMAILS?:string}
 const MAX_BODY=2_000_000
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers})
@@ -108,6 +110,16 @@ async function api(req:Request,env:Env):Promise<Response>{
   const {customerId,appId,strategy,targetEnabled,cpiBid,roasBid}=p
   await env.DB.prepare('INSERT INTO live_ui_preferences VALUES (?,?,?,?,?) ON CONFLICT(user_id,email,customer_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').bind(user.id,user.email,customerId,JSON.stringify({customerId,appId,strategy,targetEnabled,cpiBid,roasBid}),Date.now()).run()
   return json({ok:true})
+ }
+ if(path==='/api/live/publish/status'&&req.method==='GET')return json({writeEnabled:writeEnabled(env,user)})
+ if(path==='/api/live/publish/history'&&req.method==='GET')return json(await publishHistory(env,user,url.searchParams.get('customerId')||''))
+ if(path==='/api/live/publish/campaigns'&&req.method==='GET')return json({campaigns:await existingCampaigns(env,user,url.searchParams.get('customerId')||'')})
+ if((path==='/api/live/publish/validate'||path==='/api/live/publish/create')&&req.method==='POST'){
+  if(Number(req.headers.get('Content-Length')||0)>PUBLISH_REQUEST_LIMIT)throw new RuleError('Split the batch: request exceeds 12 MiB',413)
+  const raw=await req.text();if(raw.length>PUBLISH_REQUEST_LIMIT)throw new RuleError('Split the batch: request exceeds 12 MiB',413)
+  let body:any;try{body=JSON.parse(raw)}catch{throw new RuleError('Invalid JSON')}
+  const {state}=await readState(env.DB),audit=(action:string,target:string,data:unknown)=>auditStmt(env.DB,user.email,action,target,null,data)
+  return json(path.endsWith('/validate')?await validatePublish(env,user,state,body,()=>auth(req,env),audit):await createPublish(env,user,state,body,()=>auth(req,env),audit))
  }
  if(path==='/api/live/builder'&&req.method==='POST'){
   const raw=await req.text();if(new TextEncoder().encode(raw).length>MAX_BODY)throw new RuleError('Update exceeds 2 MB',413)

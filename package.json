@@ -1,17 +1,18 @@
 {
   "name": "ua-tool",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --experimental-strip-types --test tests/model.test.ts tests/shared.test.ts tests/ads.test.ts tests/live-model.test.ts tests/live-preferences.test.ts",
+    "test": "node --experimental-strip-types --test tests/model.test.ts tests/shared.test.ts tests/ads.test.ts tests/live-model.test.ts tests/live-preferences.test.ts tests/publish-plan.test.ts",
     "deploy:demo": "npm run build && wrangler deploy",
     "build:local-demo": "vite build --mode local-demo",
     "dev:worker": "npm run build && wrangler dev",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "test:integration": "node --experimental-strip-types tests/live-worker-test.mjs && node --experimental-strip-types tests/publish-worker-test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.3",
