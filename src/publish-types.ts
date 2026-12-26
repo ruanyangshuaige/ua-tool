@@ -1,6 +1,7 @@
+import type {Campaign} from './model.ts'
 export type PublishGroup={name:string;creative?:string;headlines:number;descriptions:number;images:number;videos:number}
 export type PublishCampaign={draftId:string;name:string;app:string;currency:string;budget:string;strategy:string;target:string;include:string[];exclude:string[];language:string;groups:PublishGroup[];start:string;end:string;locationOption:string;conversions?:string[];existingId?:string}
-export type PublishSummary={campaigns:PublishCampaign[];operations:number;account:string;customerId:string}
+export type PublishSummary={campaigns:PublishCampaign[];operations:number;account:string;customerId:string;reusableDrafts?:Campaign[]}
 export type PublishReceipt={kind:string;name:string;resourceName:string}
 export type PublishJob={id:string;status:'VALIDATED'|'CREATING'|'CREATED'|'REJECTED'|'UNKNOWN';createdAt:number;expiresAt:number;summary:PublishSummary;receipt:PublishReceipt[];error:string}
 export type ExistingCampaign={id:string;name:string;status:string;app:string}

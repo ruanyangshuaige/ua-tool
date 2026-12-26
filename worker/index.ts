@@ -107,8 +107,8 @@ async function api(req:Request,env:Env):Promise<Response>{
   const state:State|undefined=row?JSON.parse(row.data):undefined
   if(!state||state.accounts[0]?.id!=='ads:'+p.customerId||p.appId&&!state.apps.some(a=>a.id===p.appId&&a.available!==false))throw new RuleError('Open verified account/app first',403)
   await auth(req,env)
-  const {customerId,appId,strategy,targetEnabled,cpiBid,roasBid}=p
-  await env.DB.prepare('INSERT INTO live_ui_preferences VALUES (?,?,?,?,?) ON CONFLICT(user_id,email,customer_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').bind(user.id,user.email,customerId,JSON.stringify({customerId,appId,strategy,targetEnabled,cpiBid,roasBid}),Date.now()).run()
+  const {customerId,appId,strategy,targetEnabled,cpiBid,roasBid,quick}=p
+  await env.DB.prepare('INSERT INTO live_ui_preferences VALUES (?,?,?,?,?) ON CONFLICT(user_id,email,customer_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').bind(user.id,user.email,customerId,JSON.stringify({customerId,appId,strategy,targetEnabled,cpiBid,roasBid,...(quick?{quick:{market:quick.market,creative:quick.creative,budget:quick.budget,groups:quick.groups,language:quick.language}}:{})}),Date.now()).run()
   return json({ok:true})
  }
  if(path==='/api/live/publish/status'&&req.method==='GET')return json({writeEnabled:writeEnabled(env,user)})

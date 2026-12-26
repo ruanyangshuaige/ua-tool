@@ -73,12 +73,19 @@ try{
  const repeat=await publish(1,'create',{...input,validationId:ticket,confirm:'CREATE_PAUSED'});assert.equal(repeat.body.job.status,'CREATED');assert.equal(mutations.filter(x=>!x.body.validateOnly).length,1)
  assert.equal((await publish(1,'validate',input)).status,409)
  const list=await publish(1,'history?customerId='+id);assert.equal(list.body.jobs[0].id,ticket);assert.deepEqual((await publish(2,'history?customerId='+id)).body.jobs,[])
+ // Successful creation archives only the published draft and keeps an exact reusable snapshot in the private job.
+ assert.equal(list.body.jobs[0].summary.reusableDrafts[0].id,d1.row.id)
+ const archived=await call(1,id);assert.equal(archived.status,200);assert(!archived.body.state.draft.some(c=>c.id===d1.row.id))
+ const legacy={...d1.row,type:'Roas',bid:'70',nameOverride:'Legacy reused ID',...autoBidding(archived.body.state.conversions,d1.row.account,d1.row.app,'Roas')}
+ const old=await call(1,id,[{kind:'draft',id:legacy.id,value:legacy}],archived.body.revision);assert.equal(old.status,200)
+ const locked=await publish(1,'validate',makeInput(id,old,legacy));assert.equal(locked.status,409);assert.match(locked.body.error,/draft was already published/)
+ const clean=await call(1,id,[{kind:'draft',id:legacy.id,value:null}],old.body.revision);assert.equal(clean.status,200,JSON.stringify(clean))
  // Separate groups on an enabled existing campaign are themselves PAUSED; no campaign or budget mutations.
  const realCamps=await publish(1,'campaigns?customerId='+id);assert.equal(realCamps.body.campaigns[0].id,'333')
- const groups={customerId:id,expectedRevision:d1.saved.body.revision,mode:{kind:'groups',campaignId:'333',groups:[{id:'g-1',name:'New paused group',creativeId:'creative1'}]},images:{},nonPolitical:true}
+ const groups={customerId:id,expectedRevision:clean.body.revision,mode:{kind:'groups',campaignId:'333',groups:[{id:'g-1',name:'New paused group',creativeId:'creative1'}]},images:{},nonPolitical:true}
  validation=await publish(1,'validate',groups);assert.equal(validation.status,200,JSON.stringify(validation));const g=await publish(1,'create',{...groups,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'});assert.equal(g.body.job.status,'CREATED',JSON.stringify(g));assert(!mutations.at(-1).body.mutateOperations.some(x=>x.campaignOperation||x.campaignBudgetOperation))
  // Unknown outcome: permanent claim, no blind retry. Definitive rejection: claim released.
- const d2=await makeDraft(1,d1.saved,'Test real ROAS unknown','Roas');input=makeInput(id,d2.saved,d2.row);validation=await publish(1,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));outcome='unknown';const unk=await publish(1,'create',{...input,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'});assert.equal(unk.body.job.status,'UNKNOWN');outcome='ok';assert.equal((await publish(1,'validate',input)).status,409)
+ const d2=await makeDraft(1,clean,'Test real ROAS unknown','Roas');input=makeInput(id,d2.saved,d2.row);validation=await publish(1,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));outcome='unknown';const unk=await publish(1,'create',{...input,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'});assert.equal(unk.body.job.status,'UNKNOWN');outcome='ok';assert.equal((await publish(1,'validate',input)).status,409)
  const d3=await makeDraft(1,d2.saved,'Test rejected then retry');input=makeInput(id,d3.saved,d3.row);validation=await publish(1,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));outcome='reject';const rejected=await publish(1,'create',{...input,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'});assert.equal(rejected.body.job.status,'REJECTED');outcome='ok';assert.equal((await publish(1,'validate',input)).status,200)
  // Validation still works for a whitelisted UA not allowed to write.
  const d4=await makeDraft(2,b,'Validate only UA');input=makeInput(other,d4.saved,d4.row);validation=await publish(2,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));assert.equal(validation.body.writeEnabled,false);assert.equal((await publish(2,'create',{...input,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'})).status,403)

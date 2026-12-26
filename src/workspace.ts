@@ -16,6 +16,7 @@ async function call<T>(path:string,body?:unknown):Promise<T>{
 export function useWorkspace(){
  const [s,render]=useState<State>(()=>LOCAL_DEMO?loadDemo():emptyState())
  const [session,setSession]=useState(()=>LOCAL_DEMO?(localStorage.getItem('ua-tool-iaa-v12-session')||''):'')
+ const [refreshing,setRefreshing]=useState(false)
  const [loading,setLoading]=useState(!LOCAL_DEMO),[error,setError]=useState(''),[saveState,setSaveState]=useState('Synced to D1')
  const current=useRef(s),base=useRef<Snapshot|null>(null),timer=useRef<number|undefined>(undefined),busy=useRef(false),dirty=useRef(false),paused=useRef(false),active=useRef(true),blocked=useRef(false)
  const renderState=(state:State)=>{current.current=state;render(state)}
@@ -24,8 +25,8 @@ export function useWorkspace(){
  const handleError=(e:unknown)=>{const msg=e instanceof Error?e.message:'Connection failed';setError(msg);if(e instanceof ApiError&&(e.status===401||e.status===403&&(msg==='Access revoked'||msg.startsWith('Identity changed'))))clear();setSaveState('Not saved')}
  const refresh=async(force=false)=>{
   if(force&&busy.current){setError('Wait for the current request to finish.');return}if(LOCAL_DEMO||busy.current||(!force&&(dirty.current||paused.current||blocked.current)))return
-  busy.current=true
-  try{const snap=await call<Snapshot>('/api/workspace');if(force||!dirty.current){install(snap);if(force){blocked.current=false;setError('')}}}catch(e){if(e instanceof ApiError&&e.status===401){clear();setError('')}else handleError(e)}finally{busy.current=false;setLoading(false);if(dirty.current&&!blocked.current)schedule()}
+  busy.current=true;setRefreshing(true)
+  try{const snap=await call<Snapshot>('/api/workspace');if(force||!dirty.current){install(snap);if(force){blocked.current=false;setError('')}}}catch(e){if(e instanceof ApiError&&e.status===401){clear();setError('')}else handleError(e)}finally{busy.current=false;setRefreshing(false);setLoading(false);if(dirty.current&&!blocked.current)schedule()}
  }
  const schedule=()=>{window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>void flush(),500)}
  const flush=async()=>{
@@ -50,10 +51,10 @@ export function useWorkspace(){
   if(LOCAL_DEMO){try{localStorage.setItem(STORAGE,JSON.stringify(next))}catch{setError('Local storage full')}return}
   dirty.current=true;setSaveState('Changes pending');schedule()
  }
- const sync=async()=>{if(LOCAL_DEMO)return;await flush();if(busy.current||dirty.current||blocked.current){setError('Wait for saved changes or refresh before syncing.');return}busy.current=true;try{install(await call<Snapshot>('/api/sync-accounts',{}));setError('')}catch(e){handleError(e)}finally{busy.current=false}}
+ const sync=async()=>{if(LOCAL_DEMO)return;await flush();if(busy.current||dirty.current||blocked.current){setError('Wait for saved changes or refresh before syncing.');return}busy.current=true;setRefreshing(true);try{install(await call<Snapshot>('/api/sync-accounts',{}));setError('')}catch(e){handleError(e)}finally{busy.current=false;setRefreshing(false)}}
  const logout=async()=>{if(LOCAL_DEMO){setSession('');localStorage.removeItem('ua-tool-iaa-v12-session');return}await flush();if(dirty.current&&!window.confirm('Unsaved changes will be discarded. Sign out?'))return;if(busy.current){setError('Wait for the current request to finish.');return}try{await call('/api/auth/logout',{});clear();blocked.current=false;setError('')}catch(e){handleError(e)}}
  useEffect(()=>{if(LOCAL_DEMO)return;active.current=true;void refresh(true);const interval=window.setInterval(()=>void refresh(),30000),focus=()=>void refresh(),unload=(e:BeforeUnloadEvent)=>{if(dirty.current){e.preventDefault();e.returnValue=''}}
  window.addEventListener('focus',focus);window.addEventListener('beforeunload',unload);return()=>{active.current=false;window.clearInterval(interval);window.clearTimeout(timer.current);window.removeEventListener('focus',focus);window.removeEventListener('beforeunload',unload)}},[])
  useEffect(()=>{if(LOCAL_DEMO)localStorage.setItem('ua-tool-iaa-v12-session',session)},[session])
- return {s,setS,session,setSession,loading,error,saveState,refresh:()=>refresh(true),sync,logout,paused}
+ return {s,setS,session,setSession,loading,refreshing,error,saveState,refresh:()=>refresh(true),sync,logout,paused}
 }

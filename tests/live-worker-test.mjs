@@ -37,7 +37,7 @@ try{
  assert.equal((await call(2,id)).status,403)
  const b=await call(2,other);assert.equal(b.status,200,JSON.stringify(b));assert.equal(b.body.state.accounts[0].id,'ads:'+other)
  const preference=async(who,body)=>{const r=await mf.dispatchFetch('http://localhost/api/live/preferences',{method:body?'POST':'GET',headers:{Origin:'http://localhost','Content-Type':'application/json',Cookie:'ua_session='+String(who).repeat(64)},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,body:await r.json()}}
- const pref={customerId:id,appId:a.body.state.apps[0].id,strategy:'Roas',targetEnabled:true,cpiBid:'0.2',roasBid:'73'}
+ const pref={customerId:id,appId:a.body.state.apps[0].id,strategy:'Roas',targetEnabled:true,cpiBid:'0.2',roasBid:'73',quick:{market:'us',creative:'creative1',budget:'5',groups:'2',language:'English'}}
  assert.equal((await preference(0)).status,401)
  assert.equal((await preference(1,pref)).status,200)
  assert.deepEqual((await preference(1)).body.preferences,[pref])

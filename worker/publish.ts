@@ -50,8 +50,13 @@ export async function validatePublish(env:PublishEnv,u:User,shared:State,body:an
  const id=crypto.randomUUID(),now=Date.now()
  // No Google mutation on this route; validateOnly is set server-side, never from the client.
  try{
+  const collision=await env.DB.prepare(`SELECT c.claim_key,j.status FROM ads_publish_claims c JOIN ads_publish_jobs j ON j.id=c.job_id WHERE c.customer_id=? AND c.claim_key IN (${p.plan.claims.map(()=>'?').join(',')}) ORDER BY CASE WHEN j.status IN ('UNKNOWN','CREATING') THEN 0 WHEN c.claim_key LIKE 'campaign:%' OR c.claim_key LIKE 'group:%' THEN 1 ELSE 2 END LIMIT 1`).bind(p.cid,...p.plan.claims).first<{claim_key:string;status:string}>()
+  if(collision){
+   if(collision.status==='UNKNOWN'||collision.status==='CREATING')throw new RuleError('A matching campaign or draft has an uncertain or pending creation. Check Real Google Ads jobs and the actual account. Do not retry or duplicate until reconciled.',409)
+   if(collision.claim_key.startsWith('draft:'))throw new RuleError('This draft was already published. Duplicate as a new campaign (new draft ID), then remove the old draft. Check Google Ads first.',409)
+   throw new RuleError('Campaign or ad group name already published: '+collision.claim_key.replace(/^(campaign:|group:[^:]+:)/,'')+'. Choose a distinct name only for an intentionally new campaign.',409)
+  }
   await namesAvailable(p)
-  if(await env.DB.prepare('SELECT job_id FROM ads_publish_claims WHERE customer_id=? AND claim_key IN ('+p.plan.claims.map(()=>'?').join(',')+') LIMIT 1').bind(p.cid,...p.plan.claims).first())throw new RuleError('Already created or in progress. Check Real Google Ads jobs before continuing.',409)
   await reauth()
   await p.client.publish(p.account,p.plan.operations,true,p.plan.labels)
  }catch(e){await audit('Google Ads validation failed',id,{customerId:p.cid,error:String((e as Error).message).slice(0,1000)}).run();if(e instanceof PublishApiError)throw new RuleError(e.message,400);throw e}
@@ -93,6 +98,12 @@ export async function createPublish(env:PublishEnv,u:User,shared:State,body:any,
  // Keep claims for CREATED and UNKNOWN, release only when atomic Google rejection is definitive.
  const updates=[env.DB.prepare('UPDATE ads_publish_jobs SET status=?,receipt=?,error=? WHERE id=?').bind(status,JSON.stringify(receipt),error,id),
   audit('Google Ads create paused: '+status,id,{customerId:cid,resources:receipt.filter(x=>['campaign','adGroup','adGroupAd'].includes(x.kind)),error:error.slice(0,1000)})]
+ // Archive only the exact saved revision we published. Concurrent edits are never discarded.
+ if(status==='CREATED'&&p.plan.draftIds.length){
+  const original:State=JSON.parse(p.row.data),ids=new Set(p.plan.draftIds)
+  const data=JSON.stringify({...original,draft:original.draft.filter(c=>!ids.has(c.id))})
+  updates.push(env.DB.prepare('UPDATE live_builder SET data=?,revision=revision+1 WHERE user_id=? AND email=? AND customer_id=? AND revision=?').bind(data,u.id,u.email,cid,p.row.revision))
+ }
  if(status==='REJECTED')updates.push(env.DB.prepare('DELETE FROM ads_publish_claims WHERE job_id=?').bind(id))
  try{await env.DB.batch(updates)}catch{throw new RuleError('Creation may have completed; receipt could not be saved. Check Google Ads and the CREATING job; do not retry.',503)}
  const finished=await job(env,u,id,cid)

@@ -1,8 +1,10 @@
-# UA Tool V1.7.2 — Validate and create PAUSED Google Ads campaigns
+# UA Tool V1.7.3 — Validate and create PAUSED Google Ads campaigns
 
-React/Vite/TypeScript/Tailwind + Cloudflare Workers/D1. V1.4 keeps V1.3's campaign builder, CPI/ROAS IAA, automatic conversion selection, naming, bulk campaigns and groups, text wrap, custom GEO, creative library/folder images/YouTube, templates, resources, theme, account sync and history. Google sign-in is real. V1.5 reads real Ads accounts and conversion actions using the signed-in UA’s OAuth grant. Existing simulation data remains separate. No Ads mutation endpoints, paid Cloudflare service, external DB, or R2.
+React/Vite/TypeScript/Tailwind + Cloudflare Workers/D1. V1.4 keeps V1.3's campaign builder, CPI/ROAS IAA, automatic conversion selection, naming, bulk campaigns and groups, text wrap, custom GEO, creative library/folder images/YouTube, templates, resources, theme, account sync and history. Google sign-in is real. V1.5 reads real Ads accounts and conversion actions using the signed-in UA’s OAuth grant. Existing simulation data remains separate. V1.7 adds explicitly confirmed PAUSED campaign/ad-group creation; conversion actions remain read-only. No paid Cloudflare service, external DB, or R2 is required by this update.
 
 ## Deploy on the existing GitHub/Workers project
+**Existing V1.7.2:** Follow **docs/UPDATE-V1.7.3-VI.md**. Quick campaign, saved quick preferences, draft lifecycle, loading and Setup strategy synchronization. No schema migration. Revalidate any open pre-update validation ticket.
+
 **Existing V1.7.1:** Follow **docs/UPDATE-V1.7.2-VI.md** for App campaign image ratio/size checks. No new D1 migration or configuration change.
 
 **Existing V1.7:** Follow **docs/UPDATE-V1.7.1-VI.md** to fix media asset validation. No new D1 migration or configuration change. Keep real creation disabled until live validation passes.

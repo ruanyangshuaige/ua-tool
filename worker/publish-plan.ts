@@ -106,6 +106,7 @@ export async function makePlan(s:State,input:PublishInput,targets:{geo:Record<st
  if(!operations.length||operations.length>400||summary.campaigns.reduce((n,c)=>n+c.groups.length,0)>50)fail('Split into batches of at most 15 campaigns, 50 ad groups, 400 total operations')
  if(new Set(claims).size!==claims.length)fail('Duplicate names or draft IDs in batch')
  summary.operations=operations.length
+ if(rows.length)summary.reusableDrafts=structuredClone(rows)
  // Create every media asset before any campaign/ad operation refers to it. Keep labels aligned with results.
  const ordered=operations.map((operation,i)=>({operation,label:labels[i]})).sort((a,b)=>Number(!a.operation.assetOperation)-Number(!b.operation.assetOperation))
  return {operations:ordered.map(x=>x.operation),labels:ordered.map(x=>x.label),summary,claims,draftIds:rows.map(c=>c.id)}

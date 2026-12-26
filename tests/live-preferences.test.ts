@@ -17,3 +17,5 @@ test('IAA app naming suggestion is readable and safe for single app only',()=>{
 test('preferences reject forged or invalid values',()=>{
  const p=defaultPreference('1234567890');assert(validPreference(p));assert(!validPreference({...p,customerId:'demo'}));assert(!validPreference({...p,roasBid:'NaN'}));assert(!validPreference({...p,cpiBid:'0'}))
 })
+
+test('quick preferences are backward compatible and reject invalid budget/count',()=>{const p=defaultPreference('1234567890'),quick={market:'us',creative:'creative1',budget:'5',groups:'2',language:'English'};assert(validPreference({...p,quick}));assert(!validPreference({...p,quick:{...quick,budget:'-5'}}));assert(!validPreference({...p,quick:{...quick,groups:'51'}}));assert(!validPreference({...p,quick:{...quick,creative:''}}));assert(validPreference(p))})
