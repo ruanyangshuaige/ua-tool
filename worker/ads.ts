@@ -50,7 +50,7 @@ const CONVERSIONS='SELECT conversion_action.id, conversion_action.name, conversi
 function account(c:any,via=''):Account|null {const id=String(c?.id||'');return idOk(id)?{id,name:c.descriptiveName||id,manager:c.manager===true,currency:c.currencyCode||'',timeZone:c.timeZone||'',status:c.status||'UNKNOWN',via}:null}
 export class AdsReader{
  private calls=0
- constructor(privateToken:string,developerToken?:string,transport:typeof fetch=fetch){this.token=privateToken;this.developerToken=developerToken;this.transport=transport}
+ constructor(privateToken:string,developerToken?:string,transport:typeof fetch=(input,init)=>fetch(input,init)){this.token=privateToken;this.developerToken=developerToken;this.transport=transport}
  private token:string;private developerToken?:string;private transport:typeof fetch
  private async request(path:string,body?:object,via?:string):Promise<any>{
   if(++this.calls>38)throw new RuleError('Sync request limit reached; results may be incomplete.',429)
