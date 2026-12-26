@@ -46,7 +46,7 @@ const idOk=(id:unknown):id is string=>typeof id==='string'&&/^\d{10}$/.test(id)
 const base='https://googleads.googleapis.com/v26'
 const CUSTOMER='SELECT customer.id, customer.descriptive_name, customer.manager, customer.currency_code, customer.time_zone, customer.status FROM customer LIMIT 1'
 const CLIENTS='SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager, customer_client.currency_code, customer_client.time_zone, customer_client.status, customer_client.level FROM customer_client'
-const CONVERSIONS='SELECT conversion_action.id, conversion_action.name, conversion_action.status, conversion_action.type, conversion_action.category, conversion_action.app_id, conversion_action.firebase_settings.event_name, conversion_action.google_analytics_4_settings.event_name, conversion_action.primary_for_goal, conversion_action.counting_type, conversion_action.value_settings.default_value, conversion_action.value_settings.always_use_default_value, conversion_action.owner_customer FROM conversion_action'
+const CONVERSIONS='SELECT conversion_action.resource_name, conversion_action.id, conversion_action.name, conversion_action.status, conversion_action.type, conversion_action.category, conversion_action.app_id, conversion_action.firebase_settings.event_name, conversion_action.google_analytics_4_settings.event_name, conversion_action.primary_for_goal, conversion_action.counting_type, conversion_action.value_settings.default_value, conversion_action.value_settings.always_use_default_value, conversion_action.owner_customer FROM conversion_action'
 function account(c:any,via=''):Account|null {const id=String(c?.id||'');return idOk(id)?{id,name:c.descriptiveName||id,manager:c.manager===true,currency:c.currencyCode||'',timeZone:c.timeZone||'',status:c.status||'UNKNOWN',via}:null}
 export class AdsReader{
  private calls=0
@@ -79,13 +79,32 @@ export class AdsReader{
   for(const root of roots.slice(0,6)){try{const r=await this.search(root.id,CLIENTS,root.id,2);for(const row of r.rows){const a=account(row.customerClient,root.id);if(a&&!found.has(a.id))found.set(a.id,a)}if(r.truncated)warnings.push('Manager '+root.id+' has more accounts than this sync can display.')}catch{warnings.push('Manager '+root.id+' hierarchy could not be read.')}}
   return {accounts:[...found.values()].sort((a,b)=>Number(a.manager)-Number(b.manager)||a.name.localeCompare(b.name)),warnings}
  }
- async conversions(id:string){
+ private async verifiedAccount(id:string):Promise<{accounts:Account[];warnings:string[]}>{
+  const r=await this.request('/customers:listAccessibleCustomers')
+  const direct:string[]=[...new Set<string>((r.resourceNames||[]).map((s:string)=>s.split('/')[1]).filter(idOk))]
+  if(direct.includes(id)){const details=await this.search(id,CUSTOMER,'',1);const a=account(details.rows[0]?.customer);return {accounts:a?.id===id?[a]:[],warnings:[]}}
+  // Verify a specific child through an authorized direct root rather than re-reading the whole MCC tree.
+  for(const root of direct.slice(0,20)){
+   try{const result=await this.search(root,CLIENTS+' WHERE customer_client.id = '+id+' AND customer_client.level > 0 LIMIT 1',root,1)
+    const a=account(result.rows[0]?.customerClient,root);if(a?.id===id)return {accounts:[a],warnings:[]}
+   }catch{/* access to this direct root may not include a hierarchy */}
+  }
+  return {accounts:[],warnings:[]}
+ }
+ async conversions(id:string,includeApps=false){
   if(!idOk(id))throw new RuleError('Invalid customer ID')
-  const {accounts,warnings}=await this.accounts()
+  const {accounts,warnings}=includeApps?await this.verifiedAccount(id):await this.accounts()
   const a=accounts.find(x=>x.id===id)
   if(!a)throw new RuleError('This Google Ads account could not be verified for your signed-in email.',403)
   const r=await this.search(id,CONVERSIONS,a.via,3)
-  const conversions:Conversion[]=r.rows.flatMap(row=>{const c=row.conversionAction;if(!c?.id)return [];return [{id:String(c.id),name:c.name||String(c.id),status:c.status||'UNKNOWN',type:c.type||'UNKNOWN',category:c.category||'UNKNOWN',appId:c.appId||'',event:c.firebaseSettings?.eventName||c.googleAnalytics4Settings?.eventName||'',primary:c.primaryForGoal===true,counting:c.countingType||'',defaultValue:typeof c.valueSettings?.defaultValue==='number'?c.valueSettings.defaultValue:null,alwaysDefault:typeof c.valueSettings?.alwaysUseDefaultValue==='boolean'?c.valueSettings.alwaysUseDefaultValue:null,owner:c.ownerCustomer||''}]})
-  return {accountId:id,conversions,warnings:[...warnings,...(r.truncated?['More conversions exist than this sync can display.']:[])]}
+  const conversions:Conversion[]=r.rows.flatMap(row=>{const c=row.conversionAction;if(!c?.id)return [];return [{id:String(c.id),name:c.name||String(c.id),status:c.status||'UNKNOWN',type:c.type||'UNKNOWN',category:c.category||'UNKNOWN',appId:c.appId||'',event:c.firebaseSettings?.eventName||c.googleAnalytics4Settings?.eventName||'',primary:c.primaryForGoal===true,counting:c.countingType||'',defaultValue:typeof c.valueSettings?.defaultValue==='number'?c.valueSettings.defaultValue:null,alwaysDefault:typeof c.valueSettings?.alwaysUseDefaultValue==='boolean'?c.valueSettings.alwaysUseDefaultValue:null,owner:c.ownerCustomer||'',resourceName:c.resourceName||''}]})
+  const appIds:string[]=[]
+  if(includeApps){
+   try{const apps=await this.search(id,"SELECT campaign.app_campaign_setting.app_id, campaign.app_campaign_setting.app_store FROM campaign WHERE campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE",a.via,1)
+    for(const row of apps.rows){const p=row.campaign?.appCampaignSetting;if(p?.appStore==='GOOGLE_APP_STORE'&&typeof p.appId==='string')appIds.push(p.appId)}
+    if(apps.truncated)warnings.push('Existing app campaign results are partial.')
+   }catch{warnings.push('Could not list existing app campaigns; apps are discovered from conversion actions only.')}
+  }
+  return {accountId:id,account:a,appIds:[...new Set(appIds)],conversions,warnings:[...warnings,...(r.truncated?['More conversions exist than this sync can display.']:[])]}
  }
 }

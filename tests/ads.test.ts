@@ -17,3 +17,17 @@ test('lists direct and MCC accounts, prefers direct path, read-only fixed endpoi
 test('shared conversion details retrieved using verified manager path',async()=>{const {reader}=fixture();const r=await reader.conversions(child);assert.equal(r.conversions[0].event,'ad_impression');assert.equal(r.conversions[0].owner,'customers/'+manager);assert.equal(r.conversions[0].alwaysDefault,false)})
 test('foreign or revoked account cannot reach conversion endpoint',async()=>{for(const [id,allowed] of [[foreign,true],[child,false]] as const){const {reader,calls}=fixture(allowed);await assert.rejects(reader.conversions(id),/could not be verified/);assert(!calls.some(c=>c.q.includes('FROM conversion_action')))}})
 test('invalid customer IDs rejected before network call',async()=>{const {reader,calls}=fixture();await assert.rejects(reader.conversions('../mutate'));assert.equal(calls.length,0)})
+test('live builder verifies specific MCC child and reads real app IDs; no mutation',async()=>{
+ const calls:string[]=[]
+ const transport=async(url:any,init:any)=>{
+  const path=new URL(url).pathname,q=init.body?JSON.parse(init.body).query:''
+  calls.push(path+' '+q)
+  if(path.endsWith('listAccessibleCustomers'))return Response.json({resourceNames:['customers/'+manager]})
+  if(q.includes('FROM customer_client WHERE')){assert(q.includes('customer_client.id = '+child));assert.equal(init.headers['login-customer-id'],manager);return Response.json({results:[{customerClient:{id:child,manager:false,descriptiveName:'Child',status:'ENABLED'}}]})}
+  if(q.includes('FROM conversion_action')){assert.equal(init.headers['login-customer-id'],manager);return Response.json({results:[]})}
+  if(q.includes('FROM campaign WHERE')){assert.equal(init.headers['login-customer-id'],manager);return Response.json({results:[{campaign:{appCampaignSetting:{appId:'com.example.app',appStore:'GOOGLE_APP_STORE'}}}]})}
+  throw Error('Unexpected query')
+ }
+ const r=await new AdsReader('ua-specific',undefined,transport as typeof fetch).conversions(child,true)
+ assert.deepEqual(r.appIds,['com.example.app']);assert.equal(r.account.id,child);assert.equal(r.account.via,manager);assert(calls.every(c=>!c.includes('mutate')))
+})

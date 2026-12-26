@@ -1,3 +1,4 @@
+import {liveBuilder} from './live-builder'
 import {ADS_SCOPE,configured,saveGrant,connection,disconnect,accessToken,AdsReader,type AdsEnv,type TokenResponse} from './ads'
 import {verifyGoogleToken,type GoogleIdentity} from './google'
 import {initialState,normalizeEmail,emailList,validEmail,uid,type State,type User,type Audit} from '../src/model'
@@ -90,6 +91,13 @@ async function api(req:Request,env:Env):Promise<Response>{
   if(id){const result=await client.conversions(id);await auth(req,env);await auditStmt(env.DB,user.email,'Read Google Ads conversions','Google Ads',null,{count:result.conversions.length,partial:result.warnings.length>0}).run();return json(result)}
   const result=await client.accounts();await auth(req,env);await auditStmt(env.DB,user.email,'Sync Google Ads accounts (live)','Google Ads',null,{count:result.accounts.length,partial:result.warnings.length>0}).run();return json(result)
  }
+ if(path==='/api/live/builder'&&req.method==='POST'){
+  const raw=await req.text();if(new TextEncoder().encode(raw).length>MAX_BODY)throw new RuleError('Update exceeds 2 MB',413)
+  let body:any;try{body=JSON.parse(raw)}catch{throw new RuleError('Invalid JSON')}
+  const {state}=await readState(env.DB)
+  const result=await liveBuilder(env,user,state,body,()=>auth(req,env),(action,count)=>auditStmt(env.DB,user.email,action,'Private live plan',null,{changes:count}))
+  return json(result.snapshot)
+ }
  if(path==='/api/workspace'&&req.method==='GET')return json(await snapshot(env,user))
  if(path==='/api/sync-accounts'&&req.method==='POST'){const snap=await snapshot(env,user);await auditStmt(env.DB,user.email,'Sync Ads accounts (mock)',user.email,null,snap.state.accounts.filter(a=>emailList(a.sharedEmails||'').includes(user.email)).map(a=>a.customerId)).run();return json(await snapshot(env,user))}
  if(path==='/api/workspace'&&req.method==='POST'){
@@ -103,7 +111,7 @@ async function api(req:Request,env:Env):Promise<Response>{
   for(const {kind,id,value} of changes){
    const old=(state[kind] as any[]).find(v=>idOf(kind,v)===id)
    statements.push(value===null?env.DB.prepare('DELETE FROM workspace_items WHERE kind=? AND id=?').bind(kind,id):env.DB.prepare('INSERT INTO workspace_items (kind,id,data) VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').bind(kind,id,JSON.stringify(value)))
-   if(kind==='users'&&old){const next=value as User|null;if(!next||!next.active||next.email!==old.email||next.role!==old.role)statements.push(env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));if(!next||!next.active||next.email!==old.email)statements.push(env.DB.prepare('DELETE FROM ads_credentials WHERE user_id=?').bind(id));if(!next||next.email!==old.email)statements.push(env.DB.prepare('DELETE FROM google_identities WHERE user_id=?').bind(id))}
+   if(kind==='users'&&old){const next=value as User|null;if(!next||!next.active||next.email!==old.email||next.role!==old.role)statements.push(env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id));if(!next||!next.active||next.email!==old.email)statements.push(env.DB.prepare('DELETE FROM ads_credentials WHERE user_id=?').bind(id));if(!next||next.email!==old.email){statements.push(env.DB.prepare('DELETE FROM google_identities WHERE user_id=?').bind(id));statements.push(env.DB.prepare('DELETE FROM live_builder WHERE user_id=?').bind(id))}}
    statements.push(auditStmt(env.DB,current.email,(value===null?'Delete ':old?'Update ':'Create ')+kind,id,old,value))
   }
   try{await env.DB.batch(statements)}catch(e){const m=await env.DB.prepare('SELECT revision FROM workspace_meta WHERE id=1').first<{revision:number}>();if(m?.revision!==revision)throw new RuleError('Another UA changed the workspace. Refresh and retry.',409);throw e}

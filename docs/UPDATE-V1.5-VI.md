@@ -1,3 +1,5 @@
+> Historical V1.5 setup. For updating a working V1.5 installation use UPDATE-V1.6-VI.md.
+
 # UA Tool V1.5 — cập nhật GitHub & Google Ads API chỉ đọc
 
 Dành cho Worker đang chạy V1.4, repository ruanyangshuaige/ua-tool. Không tạo Worker mới; không tạo D1 mới. Không cần Zero Trust hoặc R2. Google Ads API đọc dữ liệu thật; toàn bộ màn tạo camp/ad group/conversion cũ vẫn mô phỏng, không gửi mutation tới Google Ads.

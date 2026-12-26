@@ -1,9 +1,9 @@
-# UA Tool V1.5 — Google Ads read-only + shared workspace
+# UA Tool V1.6 — Live-data campaign planning (simulation only)
 
 React/Vite/TypeScript/Tailwind + Cloudflare Workers/D1. V1.4 keeps V1.3's campaign builder, CPI/ROAS IAA, automatic conversion selection, naming, bulk campaigns and groups, text wrap, custom GEO, creative library/folder images/YouTube, templates, resources, theme, account sync and history. Google sign-in is real. V1.5 reads real Ads accounts and conversion actions using the signed-in UA’s OAuth grant. Existing simulation data remains separate. No Ads mutation endpoints, paid Cloudflare service, external DB, or R2.
 
 ## Deploy on the existing GitHub/Workers project
-**Existing V1.4:** Follow **docs/UPDATE-V1.5-VI.md**. Keep the current production D1 UUID and Worker config; apply migration 0002, enable Google Ads API and scope on the existing OAuth project, add ADS_TOKEN_KEY + GOOGLE_ADS_ENABLED. Do not publish credentials. Previous deployment guide is historical.
+**Existing V1.5:** Follow **docs/UPDATE-V1.6-VI.md**. Run migration 0003 before deploying. Do not replace your production Wrangler config or OAuth credentials. V1.5 setup guide is historical. **Existing V1.4:** Follow **docs/UPDATE-V1.5-VI.md**, then migration 0003. Keep the current production D1 UUID and Worker config; apply migration 0002, enable Google Ads API and scope on the existing OAuth project, add ADS_TOKEN_KEY + GOOGLE_ADS_ENABLED. Do not publish credentials. Previous deployment guide is historical.
 
 ## Data and authentication
 - OAuth authorization code + state, PKCE, nonce, signed ID token verification (issuer, audience, validity, email_verified). Google Workspace or Gmail accounts only (consumer Google accounts with third-party email are not treated as authoritative mailbox identity). Server session D1 token hash, HttpOnly Secure SameSite cookies, 8-hour expiry.
@@ -37,3 +37,7 @@ Use Workers Free and D1 Free; no upgrade configured. Free tier limits can cause 
 ## V1.5 security boundary
 
 Per-UA encrypted Ads grant (AES-256-GCM with identity-bound authenticated data) in D1, authenticated on server. No refresh tokens in browser or audit. Only fixed Google Ads v26 search/list operations; no generic proxy or mutate. Each conversion read re-verifies account membership via the individual UA grant. Live data is not persisted to shared workspace or imported into the simulation. Bounded results show partial warnings; no automatic paid upgrades or background jobs.
+
+## V1.6 Live Campaign Builder
+
+Open an enabled Ads advertiser from Accounts & conversions. The existing four-step wizard loads verified package IDs and eligible install / ad revenue conversions for that account. Live plans are saved separately per user and actual account in D1, with read-only Google metadata revalidated when opened, stale, or before simulated campaign saves. No mutate or validate_only. Shared demo resources remain unchanged; copy additional shared presets into the private plan as necessary. See docs/UPDATE-V1.6-VI.md for updated migration, security limits, tests and deployment.
