@@ -1,3 +1,4 @@
+import {reportWindows,type AlertDataset,type DailyMetric,type AlertSettings} from '../src/alerts-model.ts'
 import type {ManagedCampaign,ReportRange} from '../src/manage-model.ts'
 import type {EditOperation} from './manage-plan.ts'
 import type {Operation,OperationLabel} from './publish-plan.ts'
@@ -96,6 +97,28 @@ export class AdsReader{
   }
   return {accounts:[],warnings:[]}
  }
+ // Admin-only Google Ads access roster. This is a read, never an invitation or permission change.
+ async directAccessEmails(a:Account):Promise<string[]>{
+  const r=await this.search(a.id,'SELECT customer_user_access.email_address, customer_user_access.access_role FROM customer_user_access LIMIT 101',a.via,1)
+  return r.rows.flatMap(row=>{const x=row.customerUserAccess;return typeof x?.emailAddress==='string'&&['ADMIN','STANDARD','READ_ONLY'].includes(x.accessRole)?[x.emailAddress.toLowerCase()]:[]})
+ }
+ // Lightweight secondary identity check: direct shares first, then a small bounded MCC search.
+ // The caller has already verified that the selected advertiser account is enabled.
+ async sharedAccess(id:string,rootLimit=2):Promise<'verified'|'not_found'|'unknown'>{
+  if(!idOk(id))return 'unknown'
+  const response=await this.request('/customers:listAccessibleCustomers')
+  if(!Array.isArray(response.resourceNames)&&response.resourceNames!==undefined)return 'unknown'
+  const direct:string[]=[...new Set<string>((response.resourceNames||[]).map((v:string)=>v.split('/')[1]).filter(idOk))]
+  if(direct.includes(id))return 'verified'
+  let partial=direct.length>rootLimit
+  for(const root of direct.slice(0,rootLimit)){
+   try{const result=await this.search(root,CLIENTS+' WHERE customer_client.id = '+id+' AND customer_client.level > 0 LIMIT 1',root,1)
+    const a=account(result.rows[0]?.customerClient,root);if(a?.id===id&&!a.manager&&a.status==='ENABLED')return 'verified'
+    if(result.truncated)partial=true
+   }catch{partial=true}
+  }
+  return partial?'unknown':'not_found'
+ }
  async conversions(id:string,includeApps=false){
   if(!idOk(id))throw new RuleError('Invalid customer ID')
   const {accounts,warnings}=includeApps?await this.verifiedAccount(id):await this.accounts()
@@ -137,10 +160,10 @@ export class AdsReader{
   const duplicates=result.rows.map(x=>x.campaign?.name||x.adGroup?.name).filter(Boolean)
   if(duplicates.length||result.truncated)throw new RuleError('Name already exists in Google Ads: '+duplicates.join(', ').slice(0,1000)+'. Rename the draft or check Job history.',409)
  }
- async manageCampaigns(a:Account,ids?:string[]):Promise<{campaigns:ManagedCampaign[];warnings:string[]}>{
+ async manageCampaigns(a:Account,ids?:string[],alertScope?:{app:string}):Promise<{campaigns:ManagedCampaign[];warnings:string[]}>{
   if(ids?.some(id=>!/^\d{1,20}$/.test(id)))throw new RuleError('Invalid campaign ID')
-  const where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status IN (ENABLED, PAUSED, REMOVED)"+(ids?.length?' AND campaign.id IN ('+ids.join(',')+')':'')
-  const config=await this.search(a.id,"SELECT campaign.id, campaign.name, campaign.status, campaign.app_campaign_setting.app_id, campaign.app_campaign_setting.bidding_strategy_goal_type, campaign.geo_target_type_setting.positive_geo_target_type, campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.target_roas.target_roas, campaign.maximize_conversions.target_cpa_micros, campaign.maximize_conversion_value.target_roas, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicitly_shared, campaign_budget.period FROM campaign"+where,a.via,2)
+  const where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status IN (ENABLED, PAUSED, REMOVED)"+(alertScope?" AND campaign.status = ENABLED"+(alertScope.app?" AND campaign.app_campaign_setting.app_id = "+gaqlString(alertScope.app):""):"")+(ids?.length?' AND campaign.id IN ('+ids.join(',')+')':'')
+  const config=await this.search(a.id,"SELECT campaign.id, campaign.name, campaign.status, campaign.app_campaign_setting.app_id, campaign.app_campaign_setting.bidding_strategy_goal_type, campaign.geo_target_type_setting.positive_geo_target_type, campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.target_roas.target_roas, campaign.maximize_conversions.target_cpa_micros, campaign.maximize_conversion_value.target_roas, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicitly_shared, campaign_budget.period FROM campaign"+where+(alertScope?" LIMIT 101":""),a.via,alertScope?1:2)
   const number=(x:any)=>x===undefined||x===null||x===''||!Number.isFinite(Number(x))?null:Number(x)
   const campaigns:ManagedCampaign[]=config.rows.flatMap(row=>{
    const c=row.campaign,b=row.campaignBudget;if(!c||!/^\d{1,20}$/.test(String(c.id))||!c.appCampaignSetting?.appId)return []
@@ -160,6 +183,46 @@ export class AdsReader{
    try{const checked=await this.search(a.id,"SELECT campaign_budget.resource_name FROM campaign_budget WHERE campaign_budget.explicitly_shared = FALSE AND campaign_budget.resource_name IN ("+unspecified.map(gaqlString).join(',')+")",a.via,1);const safe=new Set(checked.rows.map(r=>r.campaignBudget?.resourceName));for(const c of campaigns)if(unspecified.includes(c.budgetResource)&&safe.has(c.budgetResource))c.budgetShared=false}catch{/* fail closed: budget remains unverified */}
   }
   return {campaigns,warnings:config.truncated?['Campaign configuration is partial; sync a smaller scope.']:[]}
+ }
+ async alertMetrics(a:Account,s:AlertSettings,now:number):Promise<AlertDataset>{
+  // Dedicated read-only reports. Do not call manageReport (GEO/group queries are unnecessary).
+  if(!a.timeZone||!a.currency||!/^\w{3}$/.test(a.currency))throw new RuleError('Account currency/time zone unavailable')
+  const w=reportWindows(now,a.timeZone,s.lagHours),config=await this.manageCampaigns(a,undefined,{app:s.app})
+  const campaigns=config.campaigns.filter(c=>c.status==='ENABLED'&&(!s.app||c.app===s.app))
+  if(config.warnings.length||campaigns.length>100)throw new RuleError('Monitoring limit: choose an app with at most 100 enabled campaigns',409)
+  const daily:AlertDataset['daily']=Object.create(null),hourly:AlertDataset['hourly']=Object.create(null),warnings:string[]=[]
+  const data:AlertDataset={campaigns,currency:a.currency,timeZone:a.timeZone,today:w.today,day:w.day,cutoff:w.cutoff,daily,hourly,warnings}
+  if(!campaigns.length)return data
+  const ids=new Set(campaigns.map(c=>c.id)),where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status = ENABLED AND campaign.id IN ("+campaigns.map(c=>c.id).join(',')+")"
+  const metric=(v:any)=>{const n=Number(v??0);if(!Number.isFinite(n)||n<0)throw Error('Invalid metric');return n}
+  const read=(r:any):DailyMetric=>({cost:metric(r.metrics?.costMicros)/1e6,value:metric(r.metrics?.conversionsValue),conversions:metric(r.metrics?.conversions),installs:null})
+  if(s.highCpi.enabled||s.drop.enabled||s.scale.enabled){
+   try{
+    const q=await this.search(a.id,"SELECT campaign.id, segments.date, metrics.cost_micros, metrics.conversions_value, metrics.conversions FROM campaign"+where+" AND segments.date BETWEEN '"+w.start+"' AND '"+w.day+"' LIMIT 801",a.via,1)
+    if(q.truncated||q.rows.length>800)throw Error('Partial daily data')
+    for(const r of q.rows){const id=String(r.campaign?.id),date=r.segments?.date;if(!ids.has(id)||typeof date!=='string'||date<w.start||date>w.day)throw Error('Unexpected daily report');const days=daily[id]||=(Object.create(null));if(days[date])throw Error('Duplicate daily metric');days[date]=read(r)}
+   }catch{for(const id of Object.keys(daily))delete daily[id];warnings.push('Daily metrics unavailable/partial: daily rules skipped.')}
+   if((s.highCpi.enabled||s.drop.enabled)&&campaigns.some(c=>c.strategy==='CPI')&&Object.keys(daily).length){
+    try{
+     const r=await this.search(a.id,"SELECT campaign.id, segments.date, metrics.biddable_app_install_conversions FROM campaign"+where+" AND segments.date BETWEEN '"+w.start+"' AND '"+w.day+"' LIMIT 801",a.via,1)
+     if(r.truncated||r.rows.length>800)throw Error('Partial installs')
+     const counts=new Map<string,number>()
+     for(const row of r.rows){const id=String(row.campaign?.id),date=row.segments?.date,k=id+'|'+date;if(!ids.has(id)||typeof date!=='string'||date<w.start||date>w.day||counts.has(k))throw Error('Unexpected install report');counts.set(k,metric(row.metrics?.biddableAppInstallConversions))}
+     for(const [id,days] of Object.entries(daily))for(const [date,m] of Object.entries(days))m.installs=counts.get(id+'|'+date)??0
+    }catch{warnings.push('Install metrics unavailable/partial: CPI and install volume rules skipped.')}
+   }
+  }
+  if((s.spike.enabled||s.noRevenue.enabled)&&w.cutoff>0){
+   try{
+    const r=await this.search(a.id,"SELECT campaign.id, segments.date, segments.hour, metrics.cost_micros, metrics.conversions_value FROM campaign"+where+" AND segments.date IN ('"+w.today+"','"+w.previous+"') AND segments.hour < "+w.cutoff+" LIMIT 4401",a.via,1)
+    if(r.truncated||r.rows.length>4400)throw Error('Partial hourly report')
+    const seen=new Set<string>(),zero=():DailyMetric=>({cost:0,value:0,conversions:0,installs:null})
+    for(const row of r.rows){const id=String(row.campaign?.id),date=row.segments?.date,hour=Number(row.segments?.hour??0),k=id+'|'+date+'|'+hour;if(!ids.has(id)||![w.today,w.previous].includes(date)||!Number.isInteger(hour)||hour<0||hour>=w.cutoff||seen.has(k))throw Error('Unexpected hourly report');seen.add(k)
+     const h=hourly[id]||={current:zero(),baseline:zero()},m=date===w.today?h.current:h.baseline,v=read(row);m.cost+=v.cost;m.value+=v.value
+    }
+   }catch{for(const id of Object.keys(hourly))delete hourly[id];warnings.push('Hourly cost/value unavailable/partial: spend spike and no value rules skipped.')}
+  }
+  return data
  }
  async manageReport(a:Account,range:ReportRange){
   const result=await this.manageCampaigns(a),campaigns=result.campaigns,warnings=result.warnings

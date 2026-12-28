@@ -1,3 +1,4 @@
+import {alertStatus,saveAlertSettings,releaseAlerts,previewAlerts,telegramAdmin,runScheduledAlerts,type AlertsEnv} from './alerts'
 import {manageRead,manageValidate,manageApply} from './manage'
 import {validatePublish,createPublish,publishHistory,existingCampaigns,writeEnabled,type PublishEnv} from './publish'
 import {PUBLISH_REQUEST_LIMIT} from '../src/publish-types'
@@ -7,7 +8,7 @@ import {ADS_SCOPE,configured,saveGrant,connection,disconnect,accessToken,AdsRead
 import {verifyGoogleToken,type GoogleIdentity} from './google'
 import {initialState,normalizeEmail,emailList,validEmail,uid,type State,type User,type Audit} from '../src/model'
 import {emptyState,collections,idOf,visibleState,authorizeChanges,RuleError,type Snapshot,type Kind} from '../src/sync-model'
-interface Env extends PublishEnv{GOOGLE_ADS_MANAGE_ENABLED?:string;GOOGLE_ADS_MANAGE_EMAILS?:string;DB:D1Database;ASSETS:Fetcher;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;APP_ORIGIN?:string;BOOTSTRAP_ADMIN_EMAILS?:string}
+interface Env extends PublishEnv,AlertsEnv{GOOGLE_ADS_MANAGE_ENABLED?:string;GOOGLE_ADS_MANAGE_EMAILS?:string;DB:D1Database;ASSETS:Fetcher;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;APP_ORIGIN?:string;BOOTSTRAP_ADMIN_EMAILS?:string}
 const MAX_BODY=2_000_000
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers})
@@ -112,6 +113,16 @@ async function api(req:Request,env:Env):Promise<Response>{
   await env.DB.prepare('INSERT INTO live_ui_preferences VALUES (?,?,?,?,?) ON CONFLICT(user_id,email,customer_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').bind(user.id,user.email,customerId,JSON.stringify({customerId,appId,strategy,targetEnabled,cpiBid,roasBid,...(quick?{quick:{market:quick.market,creative:quick.creative,budget:quick.budget,groups:quick.groups,language:quick.language}}:{})}),Date.now()).run()
   return json({ok:true})
  }
+ if(path.startsWith('/api/live/alerts/')){
+  const kind=path.slice('/api/live/alerts/'.length),audit=(action:string,target:string,before:unknown,after:unknown)=>auditStmt(env.DB,user.email,action,target,before,after)
+  if(kind==='status'&&req.method==='GET')return json(await alertStatus(env,user,url.searchParams.get('customerId')||''))
+  if(req.method==='POST'&&['save','release','preview','discover','test'].includes(kind)){
+   const raw=await req.text();if(raw.length>24000)throw new RuleError('Alerts request too large',413);let body:any;try{body=JSON.parse(raw)}catch{throw new RuleError('Invalid JSON')}
+   if(kind==='discover'||kind==='test')return json(await telegramAdmin(env,user,kind,audit))
+   return json(kind==='save'?await saveAlertSettings(env,user,body,audit):kind==='release'?await releaseAlerts(env,user,body,audit):await previewAlerts(env,user,body))
+  }
+  throw new RuleError('Unsupported monitoring route',404)
+ }
  if(path.startsWith('/api/live/manage/')){
   const kind=path.slice('/api/live/manage/'.length),audit=(action:string,target:string,data:unknown)=>auditStmt(env.DB,user.email,action,target,null,data)
   if(req.method==='GET'&&['campaigns','groups','history'].includes(kind)){const result=await manageRead(env,user,kind,url.searchParams);await auth(req,env);return json(result)}
@@ -157,7 +168,7 @@ async function api(req:Request,env:Env):Promise<Response>{
  }
  throw new RuleError('Not found',404)
 }
-export default {async fetch(req:Request,env:Env):Promise<Response>{
+export default {async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(runScheduledAlerts(env).catch(()=>console.error("Monitoring scheduler failed; check D1 migration and quota.")))},async fetch(req:Request,env:Env):Promise<Response>{
  try{if(new URL(req.url).pathname.startsWith('/api/'))return await api(req,env);return env.ASSETS.fetch(req)}
  catch(e){if(e instanceof RuleError)return json({error:e.message},e.status);console.error('UA workspace operation failed',e instanceof Error?e.message.slice(0,200):'unknown');return json({error:'Workspace unavailable. Check D1 binding, schema and free-plan limits.'},503)}
 }}
