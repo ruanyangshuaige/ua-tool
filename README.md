@@ -1,8 +1,10 @@
-# UA Tool V1.7.4 — Creative assignment and PAUSED Google Ads campaigns
+# UA Tool V1.7.5 — Live campaign management and PAUSED campaign creation
 
 React/Vite/TypeScript/Tailwind + Cloudflare Workers/D1. V1.4 keeps V1.3's campaign builder, CPI/ROAS IAA, automatic conversion selection, naming, bulk campaigns and groups, text wrap, custom GEO, creative library/folder images/YouTube, templates, resources, theme, account sync and history. Google sign-in is real. V1.5 reads real Ads accounts and conversion actions using the signed-in UA’s OAuth grant. Existing simulation data remains separate. V1.7 adds explicitly confirmed PAUSED campaign/ad-group creation; conversion actions remain read-only. No paid Cloudflare service, external DB, or R2 is required by this update.
 
 ## Deploy on the existing GitHub/Workers project
+**Existing V1.7.4:** Follow **docs/UPDATE-V1.7.5-VI.md**. Apply migration 0006 before deployment. Live campaign reports, separate validated editing, bulk budget/bid/status, duplication to draft and group expansion. Management writes are disabled until explicitly enabled; no automatic alert delivery.
+
 **Existing V1.7.3:** Follow **docs/UPDATE-V1.7.4-VI.md**. Three creative assignment modes, app-scoped creative selection and clearer bulk actions. No new D1 migration or production configuration change.
 
 **Existing V1.7.2:** Follow **docs/UPDATE-V1.7.3-VI.md**. Quick campaign, saved quick preferences, draft lifecycle, loading and Setup strategy synchronization. No schema migration. Revalidate any open pre-update validation ticket.

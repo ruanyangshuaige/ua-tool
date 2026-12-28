@@ -1,3 +1,5 @@
+import type {ManagedCampaign,ReportRange} from '../src/manage-model.ts'
+import type {EditOperation} from './manage-plan.ts'
 import type {Operation,OperationLabel} from './publish-plan.ts'
 import type {ExistingCampaign} from '../src/publish-types.ts'
 import {gaqlString} from './publish-plan.ts'
@@ -135,11 +137,84 @@ export class AdsReader{
   const duplicates=result.rows.map(x=>x.campaign?.name||x.adGroup?.name).filter(Boolean)
   if(duplicates.length||result.truncated)throw new RuleError('Name already exists in Google Ads: '+duplicates.join(', ').slice(0,1000)+'. Rename the draft or check Job history.',409)
  }
+ async manageCampaigns(a:Account,ids?:string[]):Promise<{campaigns:ManagedCampaign[];warnings:string[]}>{
+  if(ids?.some(id=>!/^\d{1,20}$/.test(id)))throw new RuleError('Invalid campaign ID')
+  const where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status IN (ENABLED, PAUSED, REMOVED)"+(ids?.length?' AND campaign.id IN ('+ids.join(',')+')':'')
+  const config=await this.search(a.id,"SELECT campaign.id, campaign.name, campaign.status, campaign.app_campaign_setting.app_id, campaign.app_campaign_setting.bidding_strategy_goal_type, campaign.geo_target_type_setting.positive_geo_target_type, campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.target_roas.target_roas, campaign.maximize_conversions.target_cpa_micros, campaign.maximize_conversion_value.target_roas, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicitly_shared, campaign_budget.period FROM campaign"+where,a.via,2)
+  const number=(x:any)=>x===undefined||x===null||x===''||!Number.isFinite(Number(x))?null:Number(x)
+  const campaigns:ManagedCampaign[]=config.rows.flatMap(row=>{
+   const c=row.campaign,b=row.campaignBudget;if(!c||!/^\d{1,20}$/.test(String(c.id))||!c.appCampaignSetting?.appId)return []
+   const goal=c.appCampaignSetting.biddingStrategyGoalType||'',strategy=goal.includes('OPTIMIZE_INSTALLS')?'CPI':goal==='OPTIMIZE_RETURN_ON_ADVERTISING_SPEND'||goal==='OPTIMIZE_TOTAL_VALUE_WITHOUT_TARGET_ROAS'?'ROAS':'Other'
+   let bid:number|null=null,bidField=''
+   if(strategy==='CPI'&&c.biddingStrategyType==='TARGET_CPA'){bid=number(c.targetCpa?.targetCpaMicros);bidField='target_cpa.target_cpa_micros'}
+   if(strategy==='CPI'&&c.biddingStrategyType==='MAXIMIZE_CONVERSIONS'){bid=number(c.maximizeConversions?.targetCpaMicros);bidField='maximize_conversions.target_cpa_micros'}
+   if(strategy==='ROAS'&&c.biddingStrategyType==='TARGET_ROAS'){bid=number(c.targetRoas?.targetRoas);bidField='target_roas.target_roas'}
+   if(strategy==='ROAS'&&c.biddingStrategyType==='MAXIMIZE_CONVERSION_VALUE'){bid=number(c.maximizeConversionValue?.targetRoas);bidField='maximize_conversion_value.target_roas'}
+   if(bid!==null&&bid>0)bid=strategy==='CPI'?bid/1e6:Math.round(bid*1e8)/1e6;else {bid=null;bidField=''}
+   const budget=number(b?.amountMicros)
+   return [{id:String(c.id),name:String(c.name||c.id),app:c.appCampaignSetting.appId,status:c.status||'UNKNOWN',strategy,goal,biddingType:c.biddingStrategyType||'',portfolio:!!c.biddingStrategy,bid,bidField,budget:budget===null?null:budget/1e6,budgetResource:c.campaignBudget||'',budgetShared:b?.explicitlyShared!==false,budgetPeriod:b?.period||'',geo:[],excludedGeo:[],geoKnown:false,languages:[],languageKnown:false,locationOption:c.geoTargetTypeSetting?.positiveGeoTargetType==='PRESENCE'?'Presence':c.geoTargetTypeSetting?.positiveGeoTargetType==='PRESENCE_OR_INTEREST'?'Presence or interest':undefined,cost:null,installs:null,value:null}]
+  })
+  // REST may omit default false. Verify non-shared budgets explicitly when the flag is missing.
+  const unspecified=[...new Set(config.rows.filter(r=>r.campaignBudget&&r.campaignBudget.explicitlyShared===undefined).map(r=>String(r.campaign?.campaignBudget||'')).filter(ref=>new RegExp('^customers/'+a.id+'/campaignBudgets/\\d+$').test(ref)))]
+  if(unspecified.length&&unspecified.length<=300){
+   try{const checked=await this.search(a.id,"SELECT campaign_budget.resource_name FROM campaign_budget WHERE campaign_budget.explicitly_shared = FALSE AND campaign_budget.resource_name IN ("+unspecified.map(gaqlString).join(',')+")",a.via,1);const safe=new Set(checked.rows.map(r=>r.campaignBudget?.resourceName));for(const c of campaigns)if(unspecified.includes(c.budgetResource)&&safe.has(c.budgetResource))c.budgetShared=false}catch{/* fail closed: budget remains unverified */}
+  }
+  return {campaigns,warnings:config.truncated?['Campaign configuration is partial; sync a smaller scope.']:[]}
+ }
+ async manageReport(a:Account,range:ReportRange){
+  const result=await this.manageCampaigns(a),campaigns=result.campaigns,warnings=result.warnings
+  const date=range.period==='CUSTOM'?"segments.date BETWEEN '"+range.start+"' AND '"+range.end+"'":"segments.date DURING "+range.period
+  const where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status IN (ENABLED, PAUSED, REMOVED) AND "+date
+  try{
+   const r=await this.search(a.id,"SELECT campaign.id, metrics.cost_micros, metrics.conversions_value FROM campaign"+where,a.via,2)
+   for(const x of campaigns){const m=r.rows.find(z=>String(z.campaign?.id)===x.id)?.metrics;if(m){x.cost=Number(m.costMicros||0)/1e6;x.value=Number(m.conversionsValue||0)}else if(!r.truncated){x.cost=0;x.value=0}}
+   if(r.truncated)warnings.push('Cost/value results partial; missing rows are unavailable.')
+  }catch{warnings.push('Cost and conversion value unavailable. Configuration can still be managed.')}
+  try{
+   const r=await this.search(a.id,"SELECT campaign.id, metrics.biddable_app_install_conversions FROM campaign"+where,a.via,2)
+   for(const x of campaigns){const m=r.rows.find(z=>String(z.campaign?.id)===x.id)?.metrics;if(m)x.installs=Number(m.biddableAppInstallConversions||0);else if(!r.truncated)x.installs=0}
+   if(r.truncated)warnings.push('Install results partial.')
+  }catch{warnings.push('Install metric unavailable; CPI will not be estimated.')}
+  try{
+   const r=await this.search(a.id,"SELECT campaign.id, campaign_criterion.type, campaign_criterion.negative, campaign_criterion.location.geo_target_constant, campaign_criterion.language.language_constant FROM campaign_criterion WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign_criterion.status != REMOVED AND campaign_criterion.type IN (LOCATION, LANGUAGE)",a.via,2)
+   const locs=[...new Set<string>(r.rows.map(z=>String(z.campaignCriterion?.location?.geoTargetConstant||'')).filter(x=>/^geoTargetConstants\/\d+$/.test(x)))]
+   const langs=[...new Set<string>(r.rows.map(z=>String(z.campaignCriterion?.language?.languageConstant||'')).filter(x=>/^languageConstants\/\d+$/.test(x)))]
+   const locations=new Map<string,string>(),languageNames=new Map<string,string>()
+   if(locs.length&&locs.length<=300){const g=await this.search(a.id,"SELECT geo_target_constant.resource_name, geo_target_constant.country_code, geo_target_constant.target_type, geo_target_constant.name FROM geo_target_constant WHERE geo_target_constant.resource_name IN ("+locs.map(gaqlString).join(',')+")",a.via,1);for(const z of g.rows){const v=z.geoTargetConstant;if(v)locations.set(v.resourceName,v.targetType==='Country'?v.countryCode:v.name+' ('+v.countryCode+')')}}
+   if(langs.length&&langs.length<=300){const l=await this.search(a.id,"SELECT language_constant.resource_name, language_constant.name FROM language_constant WHERE language_constant.resource_name IN ("+langs.map(gaqlString).join(',')+")",a.via,1);for(const z of l.rows)if(z.languageConstant)languageNames.set(z.languageConstant.resourceName,z.languageConstant.name)}
+   for(const c of campaigns){const cr=r.rows.filter(z=>String(z.campaign?.id)===c.id).map(z=>z.campaignCriterion),loc=cr.filter(z=>z?.type==='LOCATION'),lan=cr.filter(z=>z?.type==='LANGUAGE');c.geoKnown=!r.truncated&&loc.every(z=>locations.has(z.location?.geoTargetConstant));c.languageKnown=!r.truncated&&lan.every(z=>languageNames.has(z.language?.languageConstant));c.geo=loc.filter(z=>!z.negative).map(z=>locations.get(z.location?.geoTargetConstant)||'Unresolved');c.excludedGeo=loc.filter(z=>z.negative).map(z=>locations.get(z.location?.geoTargetConstant)||'Unresolved');c.languages=lan.map(z=>languageNames.get(z.language?.languageConstant)||'Unresolved')}
+   if(r.truncated)warnings.push('Targeting results partial.')
+  }catch{warnings.push('GEO/language details unavailable.')}
+  return result
+ }
+ async manageGroups(a:Account,id:string){
+  if(!/^\d{1,20}$/.test(id))throw new RuleError('Invalid campaign ID')
+  const parent=(await this.manageCampaigns(a,[id])).campaigns.find(c=>c.id===id)
+  if(!parent)throw new RuleError('Campaign not found',404)
+  const r=await this.search(a.id,"SELECT ad_group.id, ad_group.name, ad_group.status FROM ad_group WHERE campaign.id = "+id+" AND ad_group.status != REMOVED",a.via,1)
+  return {groups:r.rows.flatMap(z=>z.adGroup?[{id:String(z.adGroup.id),name:String(z.adGroup.name),status:String(z.adGroup.status)}]:[]),partial:r.truncated}
+ }
+ async editCampaigns(a:Account,operations:EditOperation[],validateOnly:boolean){
+  if(!idOk(a.id)||a.manager||a.status!=='ENABLED'||operations.length<1||operations.length>40)throw new RuleError('Invalid edit operation batch')
+  for(const op of operations){const keys=Object.keys(op),kind=keys[0],v=op[kind as keyof EditOperation];if(keys.length!==1||!v||!['campaignOperation','campaignBudgetOperation'].includes(kind)||Object.keys(v).sort().join(',')!=='update,updateMask')throw new RuleError('Only campaign and budget updates allowed')
+   const resource=kind==='campaignOperation'?'campaigns':'campaignBudgets'
+   if(!new RegExp('^customers/'+a.id+'/'+resource+'/\\d+$').test(String(v.update.resourceName)))throw new RuleError('Invalid update resource')
+   const masks=v.updateMask.split(','),allowed=kind==='campaignBudgetOperation'?['amount_micros']:['status','target_cpa.target_cpa_micros','target_roas.target_roas','maximize_conversions.target_cpa_micros','maximize_conversion_value.target_roas']
+   if(masks.some(x=>!allowed.includes(x))||v.update.status!==undefined&&!['PAUSED','ENABLED'].includes(String(v.update.status)))throw new RuleError('Unsupported update mask')
+   const fields=masks.map(x=>x.split('.')[0].replace(/_([a-z])/g,(_,x)=>x.toUpperCase()))
+   if(Object.keys(v.update).some(x=>x!=='resourceName'&&!fields.includes(x)))throw new RuleError('Unsupported update field')
+  }
+  const wire=operations.map(op=>Object.fromEntries(Object.entries(op).map(([k,v])=>[k,{...v,updateMask:v.updateMask.replace(/_([a-z])/g,(_:string,x:string)=>x.toUpperCase())}])))
+  return this.mutate(a,wire,validateOnly,[])
+ }
  // This method is used only by the authenticated publish service. No arbitrary proxy or update/remove operations.
  async publish(a:Account,operations:Operation[],validateOnly:boolean,labels:OperationLabel[]=[]){
   const allowed=new Set(['assetOperation','campaignBudgetOperation','campaignOperation','campaignCriterionOperation','adGroupOperation','adGroupAdOperation'])
   if(!idOk(a.id)||a.manager||a.status!=='ENABLED'||a.via&&!idOk(a.via)||!operations.length||operations.length>400)throw new RuleError('Invalid verified publish account or operation count')
   for(const op of operations){const keys=Object.keys(op);if(keys.length!==1||!allowed.has(keys[0])||Object.keys(op[keys[0]]).join(',')!=='create')throw new RuleError('Only supported create operations are allowed');if(['campaignOperation','adGroupOperation'].includes(keys[0])&&op[keys[0]].create.status!=='PAUSED')throw new RuleError('Safety check: new campaign/ad group must be PAUSED')}
+  return this.mutate(a,operations,validateOnly,labels)
+ }
+ private async mutate(a:Account,operations:unknown[],validateOnly:boolean,labels:OperationLabel[]){
   const headers:Record<string,string>={Authorization:'Bearer '+this.token,'Content-Type':'application/json'}
   if(this.developerToken)headers['developer-token']=this.developerToken
   if(a.via)headers['login-customer-id']=a.via

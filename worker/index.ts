@@ -1,3 +1,4 @@
+import {manageRead,manageValidate,manageApply} from './manage'
 import {validatePublish,createPublish,publishHistory,existingCampaigns,writeEnabled,type PublishEnv} from './publish'
 import {PUBLISH_REQUEST_LIMIT} from '../src/publish-types'
 import {validPreference} from '../src/live-preferences'
@@ -6,7 +7,7 @@ import {ADS_SCOPE,configured,saveGrant,connection,disconnect,accessToken,AdsRead
 import {verifyGoogleToken,type GoogleIdentity} from './google'
 import {initialState,normalizeEmail,emailList,validEmail,uid,type State,type User,type Audit} from '../src/model'
 import {emptyState,collections,idOf,visibleState,authorizeChanges,RuleError,type Snapshot,type Kind} from '../src/sync-model'
-interface Env extends PublishEnv{DB:D1Database;ASSETS:Fetcher;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;APP_ORIGIN?:string;BOOTSTRAP_ADMIN_EMAILS?:string}
+interface Env extends PublishEnv{GOOGLE_ADS_MANAGE_ENABLED?:string;GOOGLE_ADS_MANAGE_EMAILS?:string;DB:D1Database;ASSETS:Fetcher;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;APP_ORIGIN?:string;BOOTSTRAP_ADMIN_EMAILS?:string}
 const MAX_BODY=2_000_000
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers})
@@ -110,6 +111,13 @@ async function api(req:Request,env:Env):Promise<Response>{
   const {customerId,appId,strategy,targetEnabled,cpiBid,roasBid,quick}=p
   await env.DB.prepare('INSERT INTO live_ui_preferences VALUES (?,?,?,?,?) ON CONFLICT(user_id,email,customer_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').bind(user.id,user.email,customerId,JSON.stringify({customerId,appId,strategy,targetEnabled,cpiBid,roasBid,...(quick?{quick:{market:quick.market,creative:quick.creative,budget:quick.budget,groups:quick.groups,language:quick.language}}:{})}),Date.now()).run()
   return json({ok:true})
+ }
+ if(path.startsWith('/api/live/manage/')){
+  const kind=path.slice('/api/live/manage/'.length),audit=(action:string,target:string,data:unknown)=>auditStmt(env.DB,user.email,action,target,null,data)
+  if(req.method==='GET'&&['campaigns','groups','history'].includes(kind)){const result=await manageRead(env,user,kind,url.searchParams);await auth(req,env);return json(result)}
+  if(req.method==='POST'&&['validate','apply'].includes(kind)){const raw=await req.text();if(raw.length>20000)throw new RuleError('Management request too large',413);let body:any;try{body=JSON.parse(raw)}catch{throw new RuleError('Invalid JSON')}
+   return json(kind==='validate'?await manageValidate(env,user,body,()=>auth(req,env),audit):await manageApply(env,user,body,()=>auth(req,env),audit))}
+  throw new RuleError('Unsupported management route',404)
  }
  if(path==='/api/live/publish/status'&&req.method==='GET')return json({writeEnabled:writeEnabled(env,user)})
  if(path==='/api/live/publish/history'&&req.method==='GET')return json(await publishHistory(env,user,url.searchParams.get('customerId')||''))
