@@ -1,4 +1,4 @@
-import {reportWindows,type AlertDataset,type AlertSettings} from '../src/alerts-model.ts'
+import {reportDay,type AlertDataset,type AlertSettings} from '../src/alerts-model.ts'
 import type {ManagedCampaign,ReportRange} from '../src/manage-model.ts'
 import type {EditOperation} from './manage-plan.ts'
 import type {Operation,OperationLabel} from './publish-plan.ts'
@@ -192,14 +192,14 @@ export class AdsReader{
  async alertMetrics(a:Account,s:AlertSettings,now:number):Promise<AlertDataset>{
   // Dedicated read-only reports. Do not call manageReport (GEO/group queries are unnecessary).
   if(!a.timeZone||!a.currency||!/^\w{3}$/.test(a.currency))throw new RuleError('Account currency/time zone unavailable')
-  const w=reportWindows(now,a.timeZone,s.lagHours),config=await this.manageCampaigns(a,undefined,{app:s.app})
+  const day=reportDay(now,a.timeZone),config=await this.manageCampaigns(a,undefined,{app:s.app})
   const campaigns=config.campaigns.filter(c=>c.status==='ENABLED'&&(!s.app||c.app===s.app))
   if(config.warnings.length||campaigns.length>100)throw new RuleError('Monitoring limit: choose an app with at most 100 enabled campaigns',409)
   const daily:AlertDataset['daily']=Object.create(null),warnings:string[]=[]
-  const data:AlertDataset={campaigns,currency:a.currency,timeZone:a.timeZone,day:w.day,daily,warnings}
+  const data:AlertDataset={campaigns,currency:a.currency,timeZone:a.timeZone,day,daily,warnings}
   if(!campaigns.length)return data
   const ids=new Set(campaigns.map(c=>c.id))
-  const where=" WHERE campaign.status = ENABLED AND campaign.id IN ("+campaigns.map(c=>c.id).join(',')+") AND segments.date = '"+w.day+"'"
+  const where=" WHERE campaign.status = ENABLED AND campaign.id IN ("+campaigns.map(c=>c.id).join(',')+") AND segments.date = '"+day+"'"
   const metric=(v:unknown)=>{const n=Number(v??0);if(!Number.isFinite(n)||n<0)throw Error('Invalid metric');return n}
   try{
    const q=await this.search(a.id,"SELECT campaign.id, metrics.cost_micros, metrics.conversions_value FROM campaign"+where,a.via,1)

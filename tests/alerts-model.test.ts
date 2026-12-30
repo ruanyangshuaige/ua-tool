@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {RULES,addAlertDefaults,alertDefaults,validSettings,evaluateAlerts,reportWindows,notificationCandidates,type AlertDataset} from '../src/alerts-model.ts'
+import {RULES,addAlertDefaults,alertDefaults,validSettings,evaluateAlerts,reportDay,notificationCandidates,type AlertDataset} from '../src/alerts-model.ts'
 
 const settings=alertDefaults()
 const day='2026-12-27'
@@ -44,13 +44,13 @@ test('legacy subscriptions require an explicit save, keeping scope and schedule'
  assert(validSettings(next))
  assert.equal(next.enabled,false)
  assert.equal(next.app,old.app)
- assert.equal(next.interval,60)
+ assert.equal(next.cooldown,240)
  assert.equal(next.zeroInstalls.minSpend,35)
  assert(!validSettings({...next,zeroInstalls:{enabled:true,minSpend:-1}}))
 })
-test('reporting delay selects the last closed reporting day in the account time zone',()=>{
- assert.deepEqual(reportWindows(Date.parse('2026-12-28T07:00:00Z'),'Asia/Bangkok',3),{day})
- assert.equal(reportWindows(Date.parse('2026-12-27T18:00:00Z'),'Asia/Bangkok',3).day,'2026-12-26')
+test('current data follows account midnight rather than UTC or the previous day',()=>{
+ assert.equal(reportDay(Date.parse('2026-12-27T17:15:00Z'),'Asia/Bangkok'),'2026-12-28')
+ assert.equal(reportDay(Date.parse('2026-12-27T16:59:59Z'),'Asia/Bangkok'),'2026-12-27')
 })
 test('duplicate windows and cooldown suppress repeated messages',()=>{
  const active=matches(dataset()),now=Date.now()

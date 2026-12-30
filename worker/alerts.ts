@@ -3,7 +3,7 @@ import {RuleError} from '../src/sync-model'
 import {digest} from './publish-plan'
 import type {User} from '../src/model'
 import type {Account} from '../src/ads-types'
-import {RULES,addAlertDefaults,alertDefaults,cleanSettings,validSettings,evaluateAlerts,notificationCandidates,RULE_LABEL,type AlertSettings,type AlertEvent,type AlertStatus,type Incident,type Candidate,type Evaluation} from '../src/alerts-model'
+import {ALERT_INTERVAL_MS,RULES,addAlertDefaults,alertDefaults,cleanSettings,validSettings,evaluateAlerts,notificationCandidates,RULE_LABEL,type AlertSettings,type AlertEvent,type AlertStatus,type Incident,type Candidate,type Evaluation} from '../src/alerts-model'
 
 export interface AlertsEnv extends AdsEnv{ALERTS_ENABLED?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_CHAT_ID?:string}
 type Sub={customer_id:string;user_id:string;email:string;subject:string;settings:string;revision:number;enabled:number;destination_hash:string;next_due:number;lease_until:number;run_token:string;last_run:number|null;last_status:string;last_error:string}
@@ -69,7 +69,7 @@ export async function alertStatus(e:AlertsEnv,u:User,id:string):Promise<AlertSta
  const rulesChanged=owned&&saved?.ruleVersion!==2
  const stored=owned?addAlertDefaults(saved):alertDefaults()
  if(!validSettings(stored))throw new RuleError('Saved monitoring settings are invalid.',409)
- return {configured:botConfigured(e),tokenConfigured:tokenConfigured(e),scheduledEnabled:e.ALERTS_ENABLED==='true',destinationChanged:!!row&&row.destination_hash!==await destination(e),rulesChanged,owner:row?.email||null,verifiedEmails:team.emails,teamPartial:team.partial,owned,settings:stored,revision:owned?row!.revision:0,currency:v.account.currency,timeZone:v.account.timeZone,nextDue:owned&&stored.enabled?row!.next_due:null,lastRun:owned?row!.last_run:null,lastStatus:owned?(row!.last_status==='RUNNING'&&row!.lease_until<Date.now()?'INTERRUPTED':row!.last_status):'',lastError:owned?row!.last_error:'',events,isAdmin:u.role==='Admin'}
+ return {configured:botConfigured(e),tokenConfigured:tokenConfigured(e),scheduledEnabled:e.ALERTS_ENABLED==='true',destinationChanged:!!row&&row.destination_hash!==await destination(e),rulesChanged,owner:row?.email||null,verifiedEmails:team.emails,teamPartial:team.partial,owned,settings:stored,revision:owned?row!.revision:0,currency:v.account.currency,timeZone:v.account.timeZone,nextDue:owned&&stored.enabled?Math.min(row!.next_due,row!.last_run===null?row!.next_due:row!.last_run+ALERT_INTERVAL_MS):null,lastRun:owned?row!.last_run:null,lastStatus:owned?(row!.last_status==='RUNNING'&&row!.lease_until<Date.now()?'INTERRUPTED':row!.last_status):'',lastError:owned?row!.last_error:'',events,isAdmin:u.role==='Admin'}
 }
 export async function saveAlertSettings(e:AlertsEnv,u:User,body:any,audit:Audit){
  const id=checkId(body?.customerId),s=addAlertDefaults(body?.settings)
@@ -108,7 +108,7 @@ export async function previewAlerts(e:AlertsEnv,u:User,body:any){
  const incoming=addAlertDefaults(body?.settings)
  if(!validSettings(incoming))throw new RuleError('Invalid alert settings')
  const v=await verify(e,u,id),settings=cleanSettings(incoming),data=await v.client.alertMetrics(v.account,settings,Date.now())
- return {matches:evaluateAlerts(data,settings).filter(x=>x.bad).slice(0,30),warnings:data.warnings,campaignCount:data.campaigns.length,day:data.day,currency:data.currency,timeZone:data.timeZone}
+ return {matches:evaluateAlerts(data,settings).filter(x=>x.bad).slice(0,30),warnings:data.warnings,campaignCount:data.campaigns.length,day:data.day,currency:data.currency,timeZone:data.timeZone,checkedAt:Date.now()}
 }
 const until=(e:AlertsEnv,key:string,now:number,ms:number)=>e.DB.prepare('INSERT INTO alert_scheduler_guard(id,until_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET until_at=excluded.until_at WHERE alert_scheduler_guard.until_at<=?').bind(key,now+ms,now).run()
 async function telegram(e:AlertsEnv,method:'sendMessage'|'getUpdates',body:unknown){
@@ -162,12 +162,14 @@ export async function runScheduledAlerts(e:AlertsEnv,now=Date.now()){
  if(e.ALERTS_ENABLED!=='true'||!botConfigured(e)||!configured(e))return {status:'DISABLED'}
  // Durable guard stops duplicate cron invocations (including concurrent retries).
  if(!(await until(e,'cron',now,110000)).meta.changes)return {status:'BUSY'}
- const sub=await e.DB.prepare("SELECT * FROM alert_subscriptions WHERE enabled=1 AND next_due<=? AND lease_until<=? AND CASE WHEN json_valid(settings) THEN json_extract(settings,'$.ruleVersion')=2 ELSE 0 END ORDER BY next_due,customer_id LIMIT 1").bind(now,now).first<Sub>()
+ // Bring subscriptions saved with a longer interval onto the new cadence.
+ const due="MIN(next_due,COALESCE(last_run+"+ALERT_INTERVAL_MS+",next_due))"
+ const sub=await e.DB.prepare("SELECT * FROM alert_subscriptions WHERE enabled=1 AND "+due+"<=? AND lease_until<=? AND CASE WHEN json_valid(settings) THEN json_extract(settings,'$.ruleVersion')=2 ELSE 0 END ORDER BY "+due+",customer_id LIMIT 1").bind(now,now).first<Sub>()
  if(!sub)return {status:'NO_DUE'}
  let s:unknown;try{s=addAlertDefaults(JSON.parse(sub.settings))}catch{return {status:'INVALID'}}
  if(!validSettings(s))return {status:'INVALID'}
  const runToken=crypto.randomUUID(),lease=now+240000
- const claim=await e.DB.prepare("UPDATE alert_subscriptions SET run_token=?,lease_until=?,next_due=?,last_status='RUNNING',last_error='' WHERE customer_id=? AND enabled=1 AND revision=? AND next_due<=? AND lease_until<=?").bind(runToken,lease,now+s.interval*60000,sub.customer_id,sub.revision,now,now).run()
+ const claim=await e.DB.prepare("UPDATE alert_subscriptions SET run_token=?,lease_until=?,next_due=?,last_status='RUNNING',last_error='' WHERE customer_id=? AND enabled=1 AND revision=? AND "+due+"<=? AND lease_until<=?").bind(runToken,lease,now+ALERT_INTERVAL_MS,sub.customer_id,sub.revision,now,now).run()
  if(!claim.meta.changes)return {status:'BUSY'}
  const r={...sub,run_token:runToken,lease_until:lease}
  try{

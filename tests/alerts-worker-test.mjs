@@ -6,7 +6,7 @@ import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare'
 import {build} from 'esbuild'
 import {seal} from '../worker/ads.ts'
 import {initialState} from '../src/model.ts'
-import {alertDefaults,reportWindows} from '../src/alerts-model.ts'
+import {ALERT_INTERVAL_MS,alertDefaults,reportDay} from '../src/alerts-model.ts'
 const id='1234567890',key='a'.repeat(64),users=initialState().users,messages=[],queries=[],telegramBodies=[]
 let campaignId='333',unknown=false,peerAccess=true,directRoster=false
 const code=(await build({stdin:{contents:`import app from './worker/index.ts';import {runScheduledAlerts} from './worker/alerts.ts';export default {...app,fetch:(r,e)=>new URL(r.url).pathname==='/__test_tick'?runScheduledAlerts(e).then(x=>Response.json(x)):app.fetch(r,e)}`,resolveDir:process.cwd(),sourcefile:'test-wrapper.ts'},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022'})).outputFiles[0].text
@@ -19,10 +19,11 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:
  if(q.includes('FROM customer_user_access'))return directRoster?Response.json({results:[{customerUserAccess:{emailAddress:users[2].email,accessRole:'STANDARD'}},{customerUserAccess:{emailAddress:'external@example.com',accessRole:'ADMIN'}}]}):Response.json({error:{message:'Admin access required'}},{status:403})
  if(q.includes('FROM customer LIMIT'))return Response.json({results:[{customer:{id,descriptiveName:'Test UA',currencyCode:'USD',timeZone:'Asia/Bangkok',manager:false,status:'ENABLED'}}]})
  if(q.includes('campaign_budget.amount_micros'))return Response.json({results:[{campaign:{id:campaignId,name:'CPI test',status:'ENABLED',appCampaignSetting:{appId:'com.test.app',appStore:'GOOGLE_APP_STORE',biddingStrategyGoalType:'OPTIMIZE_INSTALLS_TARGET_INSTALL_COST'},biddingStrategyType:'TARGET_CPA',targetCpa:{targetCpaMicros:'200000'},campaignBudget:'customers/'+id+'/campaignBudgets/11'},campaignBudget:{amountMicros:'100000000',explicitlyShared:false,period:'DAILY'}}]})
- const w=reportWindows(Date.now(),'Asia/Bangkok',3)
+ const day=reportDay(Date.now(),'Asia/Bangkok')
+ assert(q.includes("segments.date = '"+day+"'"),q)
  if(q.includes('metrics.all_conversions'))return Response.json({results:[{campaign:{id:campaignId},segments:{conversionActionCategory:'DOWNLOAD'},metrics:{allConversions:25}}]})
  if(q.includes('segments.hour'))return Response.json({results:[]})
- if(q.includes('metrics.cost_micros'))return Response.json({results:[{campaign:{id:campaignId},segments:{date:w.day},metrics:{costMicros:'101000000',conversionsValue:0,conversions:25}}]})
+ if(q.includes('metrics.cost_micros'))return Response.json({results:[{campaign:{id:campaignId},segments:{date:day},metrics:{costMicros:'101000000',conversionsValue:0,conversions:25}}]})
  throw Error('Unexpected synthetic query '+q)
 }}]}))
 try{
@@ -41,10 +42,13 @@ try{
  const settings={...alertDefaults(),enabled:true}
  const payload={customerId:id,settings,revision:0}
  assert.equal((await call(1,'save',payload)).status,400)
- const p=await call(1,'preview',{customerId:id,settings});assert.equal(p.status,200,JSON.stringify(p));assert.equal(p.body.matches[0].rule,'cpiBudget');assert.equal(messages.length,1)
+ const p=await call(1,'preview',{customerId:id,settings});assert.equal(p.status,200,JSON.stringify(p));assert.equal(p.body.matches[0].rule,'cpiBudget');assert.equal(p.body.day,reportDay(p.body.checkedAt,'Asia/Bangkok'));assert.equal(messages.length,1)
  const saved=await call(1,'save',{...payload,consent:true});assert.equal(saved.status,200,JSON.stringify(saved))
  assert.equal((await call(2,'save',{...payload,consent:true})).status,409)
+ const beforeTick=Date.now()
  const t=await tick();assert.equal(t.status,'SENT',JSON.stringify(t));assert.equal(messages.length,2);assert(messages[1].includes('CPI · Chi vượt ngân sách'));for(const u of users.slice(0,2))assert(messages[1].includes('• '+u.email));assert(!messages[1].includes(users[2].email));assert.deepEqual(telegramBodies[1].entities.map(e=>messages[1].slice(e.offset,e.offset+e.length)),[users[0].email,users[1].email].sort())
+ const {next_due}=await db.prepare('SELECT next_due FROM alert_subscriptions WHERE customer_id=?').bind(id).first()
+ assert(next_due>=beforeTick+ALERT_INTERVAL_MS&&next_due<=Date.now()+ALERT_INTERVAL_MS)
  assert.equal((await tick()).matches,0);assert.equal(messages.length,2)
  const hist=await call(1,'status?customerId='+id);assert.equal(hist.body.events[0].status,'SENT')
  const {ruleVersion,...legacy}=settings

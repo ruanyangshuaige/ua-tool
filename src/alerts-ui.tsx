@@ -1,10 +1,10 @@
 import {useEffect,useState,type ReactNode} from 'react'
 import {Bell,RefreshCw,Send,ShieldCheck,AlertTriangle,CheckCircle2} from 'lucide-react'
 import {Button} from './components/ui/button'
-import {alertDefaults,RULES,RULE_LABEL,validSettings,type AlertStatus,type AlertSettings,type RuleKey,type Evaluation} from './alerts-model'
+import {ALERT_INTERVAL_MINUTES,alertDefaults,RULES,RULE_LABEL,validSettings,type AlertStatus,type AlertSettings,type RuleKey,type Evaluation} from './alerts-model'
 import type {State} from './model'
 
-type Preview={matches:Evaluation[];warnings:string[];campaignCount:number;day:string;currency:string;timeZone:string}
+type Preview={matches:Evaluation[];warnings:string[];campaignCount:number;day:string;currency:string;timeZone:string;checkedAt:number}
 const date=(n:number|null)=>n?new Date(n).toLocaleString():'—'
 async function request<T>(path:string,body?:unknown):Promise<T>{
  const r=await fetch('/api/live/alerts/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -26,7 +26,7 @@ export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  const run=async(kind:string,fn:()=>Promise<void>)=>{setBusy(kind);setError('');setNote('');try{await fn()}catch(e){setError(e instanceof Error?e.message:'Request failed.')}finally{setBusy('')}}
  const change=<K extends keyof AlertSettings>(k:K,v:AlertSettings[K])=>{setSettings(s=>({...s,[k]:v}));setPreview(null)}
  const toggle=(k:RuleKey,enabled:boolean)=>change(k,{...settings[k],enabled})
- const selectNumber=(k:'interval'|'cooldown'|'lagHours',values:number[],unit:string)=><select value={settings[k]} onChange={e=>change(k,Number(e.target.value))}>{values.map(v=><option key={v} value={v}>{v} {unit}</option>)}</select>
+ const selectNumber=(k:'cooldown',values:number[],unit:string)=><select value={settings[k]} onChange={e=>change(k,Number(e.target.value))}>{values.map(v=><option key={v} value={v}>{v} {unit}</option>)}</select>
  const valid=validSettings(settings),other=!!status?.owner&&!status.owned,disabled=!!busy||other
  const save=()=>run('save',async()=>{await request('save',{customerId,settings,revision:status!.revision,consent});await load();setNote('Monitoring settings saved.')})
  const release=()=>{if(confirm('Stop monitoring and release this account subscription? Existing alerts are retained.'))void run('release',async()=>{await request('release',{customerId,confirm:'RELEASE_MONITORING'});await load();setNote('Monitoring stopped. Account can now be assigned again.')})}
@@ -46,13 +46,13 @@ export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  </section>
  {status.isAdmin&&<section className="panel"><div className="section-top"><div><h2>Telegram setup</h2><p lang="vi">Find group IDs tìm nhóm đã tương tác với bot. Test Telegram gửi một tin thử tới nhóm đã cấu hình.</p></div><div className="actions"><Button variant="outline" disabled={!!busy||!status.tokenConfigured} loading={busy==='discover'} loadingText="Discovering…" onClick={()=>void run('discover',async()=>{const r=await request<{chats:{id:string;title:string}[]}>('discover',{});setChats(r.chats);if(!r.chats.length)setNote('No group found. Send a bot command in the group, then retry.')})}>Find group IDs</Button><Button variant="outline" disabled={!!busy||!status.configured} loading={busy==='test'} onClick={()=>void run('test',async()=>{const r=await request<{status:string;error:string}>('test',{});if(r.status!=='SENT')throw new Error(r.error);setNote('Telegram test sent.')})}><Send size={15}/> Test Telegram</Button></div></div>{chats.map(c=><p key={c.id}><strong>{c.title}</strong> · <code>{c.id}</code></p>)}</section>}
  {!other&&<section className="panel">
- <div className="section-top"><div><h2>Alert rules</h2><p>So sánh theo ngày báo cáo gần nhất đã qua thời gian chờ ghi nhận.</p></div><label className="alerts-toggle"><input type="checkbox" checked={settings.enabled} disabled={disabled} onChange={e=>change('enabled',e.target.checked)}/> Enable monitoring</label></div>
+ <div className="section-top"><div><h2>Alert rules</h2><p>Dùng số liệu Google Ads đã ghi nhận từ đầu ngày hôm nay. Chi phí, install và ROAS có thể cập nhật khác thời điểm.</p></div><label className="alerts-toggle"><input type="checkbox" checked={settings.enabled} disabled={disabled} onChange={e=>change('enabled',e.target.checked)}/> Enable monitoring</label></div>
  <fieldset disabled={disabled} className="alerts-fieldset">
  <details className="advanced"><summary>Phạm vi và lịch gửi</summary><div className="form-grid alerts-config">
  <Field label="App scope" help="Chọn một app theo package hoặc chọn All Android apps để theo dõi các campaign Android đang bật trong tài khoản hiện tại."><select value={settings.app} onChange={e=>change('app',e.target.value)}><option value="">All Android apps</option>{Array.from(new Map(state.apps.map(a=>[a.packageName,a])).values()).map(a=><option key={a.packageName} value={a.packageName}>{a.code} · {a.name} · {a.packageName}</option>)}{settings.app&&!state.apps.some(a=>a.packageName===settings.app)&&<option value={settings.app}>{settings.app}</option>}</select></Field>
- <Field label="Check interval (target)" help="Nhịp kiểm tra dự kiến. Chọn 15 phút để hệ thống lên lịch đánh giá khoảng mỗi 15 phút. Lượt chạy có thể trễ khi xử lý nhiều tài khoản.">{selectNumber('interval',[15,30,60],'min')}</Field>
- <Field label="Cooldown per campaign / rule" help="Thời gian chờ trước khi lặp cảnh báo cho cùng campaign và quy tắc. Với 60 phút, kỳ báo cáo mới phải vẫn vượt ngưỡng và cách lần gửi trước ít nhất một giờ.">{selectNumber('cooldown',[60,120,240,480,720,1440],'min')}</Field>
- <Field label="Reporting lag buffer" help={`Tính theo múi giờ tài khoản (${status.timeZone}). Với 3 giờ, từ 03:00 hệ thống dùng số liệu hôm qua. Trước 03:00, hệ thống dùng ngày liền trước đó.`}>{selectNumber('lagHours',[2,3,4,5,6,8,12],'hours')}</Field></div>
+ <Field label="Nhịp kiểm tra" help="Hệ thống thực hiện ở lượt Cron khả dụng sau khi đến hạn. Nhiều tài khoản đến hạn cùng lúc có thể phải chờ thêm."><strong>{ALERT_INTERVAL_MINUTES} phút</strong></Field>
+ <Field label="Cooldown per campaign / rule" help="Mỗi campaign nhận tối đa một cảnh báo cho mỗi quy tắc trong ngày. Qua ngày mới, khoảng chờ này vẫn áp dụng nếu lần gửi trước ở sát nửa đêm.">{selectNumber('cooldown',[60,120,240,480,720,1440],'min')}</Field>
+ </div>
  </details>
  <div className="alerts-rules">{RULES.map(k=><div className="alert-rule" key={k}>
   <div className="section-top"><strong>{RULE_LABEL[k]}</strong><label className="alerts-toggle"><input type="checkbox" checked={settings[k].enabled} onChange={e=>toggle(k,e.target.checked)}/> Bật</label></div>
@@ -63,7 +63,7 @@ export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  </fieldset>
  <div className="actions alerts-actions"><Button variant="outline" disabled={!!busy||!valid} loading={busy==='preview'} loadingText="Reading Google Ads…" onClick={()=>void run('preview',async()=>setPreview(await request<Preview>('preview',{customerId,settings})))}><RefreshCw size={15}/> Preview now</Button><Button disabled={!!busy||!valid||settings.enabled&&(!status.configured||!consent||!RULES.some(k=>settings[k].enabled))} loading={busy==='save'} loadingText="Saving…" onClick={save}>Save settings</Button></div>
  {!valid&&<p className="notice warning">Check numeric limits.</p>}
- {preview&&<div className="alerts-preview"><h3>Preview · {preview.campaignCount} enabled campaigns</h3><p>Ngày báo cáo {preview.day} · Múi giờ {preview.timeZone}. Xem trước không gửi Telegram.</p>{preview.warnings.map(w=><p className="notice warning" key={w}>{w}</p>)}{preview.matches.length?preview.matches.map(m=><div className="alerts-match" key={m.campaignId+m.rule}><strong>{RULE_LABEL[m.rule]} · {m.name}</strong><small>{m.window} · {m.reason}</small></div>):<p>No matching rules with available data.</p>}</div>}
+ {preview&&<div className="alerts-preview"><h3>Preview · {preview.campaignCount} enabled campaigns</h3><p>Hôm nay {preview.day} · Lấy số liệu lúc {new Date(preview.checkedAt).toLocaleTimeString('vi-VN',{timeZone:preview.timeZone})} ({preview.timeZone}). Xem trước không gửi Telegram.</p>{preview.warnings.map(w=><p className="notice warning" key={w}>{w}</p>)}{preview.matches.length?preview.matches.map(m=><div className="alerts-match" key={m.campaignId+m.rule}><strong>{RULE_LABEL[m.rule]} · {m.name}</strong><small>{m.window} · {m.reason}</small></div>):<p>No matching rules with available data.</p>}</div>}
  </section>}
  {status.owned&&<section className="panel"><h2>Alert history</h2><p lang="vi">Xem 30 lần gửi gần nhất. Với trạng thái UNKNOWN, kiểm tra nhóm Telegram vì hệ thống không gửi lại cùng kỳ dữ liệu.</p>{status.events.length?status.events.map(e=><div className="alerts-event" key={e.id}><div className="section-top"><strong>{e.status} · {e.count} item(s)</strong><small>{date(e.createdAt)}</small></div>{e.error&&<p className="notice warning">{e.error}</p>}<pre>{e.summary}</pre></div>):<p>No delivery attempts yet.</p>}</section>}
  <div className="notice"><ShieldCheck size={17}/> Read-only monitoring. No campaign, ad group, budget or bidding changes are performed. Conversion value is Google Ads attributed data, not total AdMob revenue.</div>

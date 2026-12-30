@@ -72,7 +72,7 @@ const guides: Record<string, [string, string][]> = {
     ],
     [
       "Phạm vi và lịch",
-      "App scope giới hạn theo package. Check interval là nhịp kiểm tra dự kiến. Cooldown giảm cảnh báo lặp. Reporting lag giúp chờ số liệu được ghi nhận theo múi giờ tài khoản."
+      "App scope giới hạn theo package. Hệ thống kiểm tra số liệu hôm nay mỗi 15 phút theo lịch dự kiến. Mỗi quy tắc gửi tối đa một cảnh báo mỗi ngày cho cùng campaign."
     ],
     [
       "Preview, Telegram và lịch sử",

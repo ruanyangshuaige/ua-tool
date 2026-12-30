@@ -7,15 +7,18 @@ export const RULE_LABEL:Record<RuleKey,string>={
  doubleBudget:'ROAS ≥ 120% · Cân nhắc tăng ngân sách gấp đôi',
 }
 
+export const ALERT_INTERVAL_MINUTES=15
+export const ALERT_INTERVAL_MS=ALERT_INTERVAL_MINUTES*60_000
+
 type RuleConfig={enabled:boolean}
 export type AlertSettings={
  ruleVersion:2
- enabled:boolean;interval:number;cooldown:number;lagHours:number;app:string
+ enabled:boolean;cooldown:number;app:string
  cpiBudget:RuleConfig;roasBudget:RuleConfig;zeroInstalls:RuleConfig&{minSpend:number};doubleBudget:RuleConfig
 }
 
 export const alertDefaults=():AlertSettings=>({
- ruleVersion:2,enabled:false,interval:30,cooldown:240,lagHours:3,app:'',
+ ruleVersion:2,enabled:false,cooldown:240,app:'',
  cpiBudget:{enabled:true},roasBudget:{enabled:true},
  zeroInstalls:{enabled:true,minSpend:20},doubleBudget:{enabled:true},
 })
@@ -26,17 +29,17 @@ export function addAlertDefaults(settings:unknown):unknown{
  const old=settings as Record<string,any>
  const defaults=alertDefaults()
  const minSpend=old.noResults?.minSpend
- return {...defaults,interval:old.interval,cooldown:old.cooldown,lagHours:old.lagHours,app:old.app,
+ return {...defaults,cooldown:old.cooldown,app:old.app,
   zeroInstalls:{enabled:true,minSpend:finite(minSpend,.01,1e7)?minSpend:defaults.zeroInstalls.minSpend}}
 }
 
 export function validSettings(x:any):x is AlertSettings{
- if(!x||x.ruleVersion!==2||typeof x.enabled!=='boolean'||![15,30,60].includes(x.interval)||![60,120,240,480,720,1440].includes(x.cooldown)||!Number.isInteger(x.lagHours)||x.lagHours<2||x.lagHours>12||typeof x.app!=='string'||x.app.length>170||x.app&&!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(x.app))return false
+ if(!x||x.ruleVersion!==2||typeof x.enabled!=='boolean'||![60,120,240,480,720,1440].includes(x.cooldown)||typeof x.app!=='string'||x.app.length>170||x.app&&!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(x.app))return false
  return RULES.every(k=>typeof x[k]?.enabled==='boolean')&&finite(x.zeroInstalls.minSpend,.01,1e7)
 }
 
 export const cleanSettings=(s:AlertSettings):AlertSettings=>({
- ruleVersion:2,enabled:s.enabled,app:s.app,interval:s.interval,cooldown:s.cooldown,lagHours:s.lagHours,
+ ruleVersion:2,enabled:s.enabled,app:s.app,cooldown:s.cooldown,
  cpiBudget:{enabled:s.cpiBudget.enabled},roasBudget:{enabled:s.roasBudget.enabled},
  zeroInstalls:{enabled:s.zeroInstalls.enabled,minSpend:s.zeroInstalls.minSpend},doubleBudget:{enabled:s.doubleBudget.enabled},
 })
@@ -48,11 +51,10 @@ export type Evaluation={campaignId:string;name:string;app:string;rule:RuleKey;wi
 const num=(n:number)=>Number(n.toFixed(2)).toString()
 const pct=(a:number)=>num(a)+'%'
 
-export function reportWindows(now:number,timeZone:string,lag:number){
- const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(now).map(p=>[p.type,p.value]))
- const today=new Date(parts.year+'-'+parts.month+'-'+parts.day+'T00:00:00Z')
- today.setUTCDate(today.getUTCDate()-(Number(parts.hour)>=lag?1:2))
- return {day:today.toISOString().slice(0,10)}
+export function reportDay(now:number,timeZone:string){
+ const parts = new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now)
+ const date = Object.fromEntries(parts.map(part=>[part.type,part.value]))
+ return date.year+'-'+date.month+'-'+date.day
 }
 
 export function evaluateAlerts(data:AlertDataset,s:AlertSettings):Evaluation[]{
