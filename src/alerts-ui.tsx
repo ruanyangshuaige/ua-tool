@@ -32,7 +32,7 @@ const ruleGroups: {label:string;rules:RuleKey[]}[]=[
  {label:'Campaign performance',rules:['highCpi','lowRoas','drop']},
  {label:'Budget & scaling',rules:['underPacing','scale']},
 ]
-const Field=({label,children}:{label:string;children:ReactNode})=><label className="field"><span>{label}</span>{children}</label>
+const Field=({label,children,help}:{label:string;children:ReactNode;help?:string})=><label className="field"><span>{label}</span>{children}{help&&<small className="alert-field-help">{help}</small>}</label>
 export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  const [status,setStatus]=useState<AlertStatus|null>(null),[settings,setSettings]=useState(alertDefaults),[busy,setBusy]=useState('load'),[error,setError]=useState(''),[note,setNote]=useState(''),[consent,setConsent]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[chats,setChats]=useState<{id:string;title:string}[]>([])
  const load=async()=>{const st=await request<AlertStatus>('status?customerId='+customerId);setStatus(st);setSettings(st.settings);setConsent(false);setPreview(null)}
@@ -42,6 +42,7 @@ export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  const field=(k:RuleKey,key:string,label:string,min:number,max:number,step=1)=><Field label={label}><input type="number" min={min} max={max} step={step} value={(settings[k] as unknown as Record<string,number>)[key]} onChange={e=>change(k,{...settings[k],[key]:Number(e.target.value)})}/></Field>
  const toggle=(k:RuleKey,enabled:boolean)=>change(k,{...settings[k],enabled})
  const selectNumber=(k:'interval'|'cooldown'|'lagHours',values:number[],unit:string)=><select value={settings[k]} onChange={e=>change(k,Number(e.target.value))}>{values.map(v=><option key={v} value={v}>{v} {unit}</option>)}</select>
+ const selectedProfile=profiles.find(profile=>RULES.every(key=>settings[key].enabled===profile.rules.includes(key)))
  const valid=validSettings(settings),other=!!status?.owner&&!status.owned,disabled=!!busy||other
  const save=()=>run('save',async()=>{await request('save',{customerId,settings,revision:status!.revision,consent});await load();setNote('Monitoring settings saved.')})
  const release=()=>{if(confirm('Stop monitoring and release this account subscription? Existing alerts are retained.'))void run('release',async()=>{await request('release',{customerId,confirm:'RELEASE_MONITORING'});await load();setNote('Monitoring stopped. Account can now be assigned again.')})}
@@ -64,7 +65,7 @@ export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  <fieldset disabled={disabled} className="alerts-fieldset">
  <div className="alert-profiles">
   <strong>Rule presets</strong>
-  <div className="actions">{profiles.map(profile=><Button key={profile.label} variant="outline" type="button" onClick={()=>{
+  <div className="actions">{profiles.map(profile=><Button key={profile.label} variant={selectedProfile===profile?"default":"outline"} aria-pressed={selectedProfile===profile} type="button" onClick={()=>{
    setSettings(current=>{
     const next={...current}
     for (const key of RULES) Object.assign(next,{[key]:{...current[key],enabled:profile.rules.includes(key)}})
@@ -73,12 +74,12 @@ export function AlertsPage({customerId,state}:{customerId:string;state:State}){
    setPreview(null)
    setNote(profile.label+' rules selected. Review thresholds and save.')
   }}>{profile.label}</Button>)}</div>
-  <small>Presets select rules and keep your thresholds, app scope and schedule.</small>
+  <small><strong>{selectedProfile?.label ?? "Custom rules"}.</strong> Presets change which rules are on. Your thresholds, app scope and schedule stay as set.</small>
  </div><div className="form-grid alerts-config">
- <Field label="App scope"><select value={settings.app} onChange={e=>change('app',e.target.value)}><option value="">All Android apps</option>{Array.from(new Map(state.apps.map(a=>[a.packageName,a])).values()).map(a=><option key={a.packageName} value={a.packageName}>{a.code} · {a.name} · {a.packageName}</option>)}{settings.app&&!state.apps.some(a=>a.packageName===settings.app)&&<option value={settings.app}>{settings.app}</option>}</select></Field>
- <Field label="Check interval (target)">{selectNumber('interval',[15,30,60],'min')}</Field>
- <Field label="Cooldown per campaign / rule">{selectNumber('cooldown',[60,120,240,480,720,1440],'min')}</Field>
- <Field label="Reporting lag buffer">{selectNumber('lagHours',[2,3,4,5,6,8,12],'hours')}</Field></div>
+ <Field label="App scope" help="Monitor enabled Android App campaigns for this Google Ads account. Choose one app to focus on its package, or choose All Android apps to include every app in this account."><select value={settings.app} onChange={e=>change('app',e.target.value)}><option value="">All Android apps</option>{Array.from(new Map(state.apps.map(a=>[a.packageName,a])).values()).map(a=><option key={a.packageName} value={a.packageName}>{a.code} · {a.name} · {a.packageName}</option>)}{settings.app&&!state.apps.some(a=>a.packageName===settings.app)&&<option value={settings.app}>{settings.app}</option>}</select></Field>
+ <Field label="Check interval (target)" help="How often the scheduler aims to check this account. With 15 min, it aims to evaluate rules every 15 minutes. Checks may run later as the scheduler processes accounts.">{selectNumber('interval',[15,30,60],'min')}</Field>
+ <Field label="Cooldown per campaign / rule" help="Minimum time before repeating the same alert for the same campaign. With 60 min, another alert can be sent after one hour if a new reporting window still breaches the rule. Other rules and campaigns have their own cooldown.">{selectNumber('cooldown',[60,120,240,480,720,1440],'min')}</Field>
+ <Field label="Reporting lag buffer" help={`Uses the account time zone (${status.timeZone}). With 3 hours, a check at 14:00 uses data through 10:59 for intraday rules. Daily rules start using yesterday at 03:00.`}>{selectNumber('lagHours',[2,3,4,5,6,8,12],'hours')}</Field></div>
  {ruleGroups.map(group=><section className="alert-rule-group" key={group.label}><h3>{group.label}</h3><div className="alerts-rules">{group.rules.map(k=><div className="alert-rule" key={k}><div className="section-top"><strong>{RULE_LABEL[k]}</strong><label className="alerts-toggle"><input type="checkbox" checked={settings[k].enabled} onChange={e=>toggle(k,e.target.checked)}/> On</label></div><p>{descriptions[k]}</p><div className="form-grid" style={{opacity:settings[k].enabled?1:.5}}>{k!=='underPacing'&&field(k,'minSpend','Min. spend ('+status.currency+')',.01,1e7,.01)}
  {k==='lowRoas'&&field(k,'belowTarget','Below current target by (%)',1,100)}
  {k==='underPacing'&&<>{field(k,'maxBudgetUsed','Daily spend below (% of budget)',1,99)}{field(k,'days','Consecutive days',2,7)}</>}
