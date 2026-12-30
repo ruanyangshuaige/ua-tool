@@ -32,13 +32,13 @@ export async function saveGrant(e:AdsEnv,i:Identity,t:TokenResponse){
 }
 export async function connection(e:AdsEnv,id:string){if(!configured(e))return {configured:false,connected:false};const row=await credential(e,id);if(!row)return {configured:true,connected:false};try{const g=await unseal(e.ADS_TOKEN_KEY!,row,row.encrypted);return {configured:true,connected:!!g.refresh||g.expires>Date.now()+60000}}catch{return {configured:true,connected:false}}}
 export async function disconnect(e:AdsEnv,id:string){await erase(e,id)}
-export async function accessToken(e:AdsEnv,id:string):Promise<string>{
+export async function accessToken(e:AdsEnv,id:string,signal?:AbortSignal):Promise<string>{
  if(!configured(e))throw new RuleError('Google Ads API is not configured. Contact your admin.',503)
  const row=await credential(e,id);if(!row)throw new RuleError('Connect Google Ads with your own Google account.',409)
  let g:Grant;try{g=await unseal(e.ADS_TOKEN_KEY!,row,row.encrypted)}catch{throw new RuleError('Google Ads connection needs reconnection.',409)}
  if(g.expires>Date.now()+60000)return g.access
  if(!g.refresh)throw new RuleError('Google Ads permission expired. Reconnect Google Ads.',409)
- const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:e.GOOGLE_CLIENT_ID!,client_secret:e.GOOGLE_CLIENT_SECRET!,grant_type:'refresh_token',refresh_token:g.refresh})})
+ const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:e.GOOGLE_CLIENT_ID!,client_secret:e.GOOGLE_CLIENT_SECRET!,grant_type:'refresh_token',refresh_token:g.refresh})})
  const t=await r.json<TokenResponse&{error?:string}>()
  if(!r.ok||!t.access_token||t.scope&&!hasScope(t.scope)){if(t.error==='invalid_grant'||t.scope&&!hasScope(t.scope)){await e.DB.prepare('DELETE FROM ads_credentials WHERE user_id=? AND encrypted=?').bind(id,row.encrypted).run();throw new RuleError('Google Ads permission expired or was revoked. Reconnect.',409)}throw new RuleError('Google Ads authorization temporarily unavailable.',502)}
  const next={access:t.access_token,refresh:t.refresh_token||g.refresh,expires:Date.now()+Number(t.expires_in||0)*1000}
@@ -84,6 +84,17 @@ export class AdsReader{
   if(roots.length>6)warnings.push('Only the first 6 manager hierarchies were checked.')
   for(const root of roots.slice(0,6)){try{const r=await this.search(root.id,CLIENTS,root.id,2);for(const row of r.rows){const a=account(row.customerClient,root.id);if(a&&!found.has(a.id))found.set(a.id,a)}if(r.truncated)warnings.push('Manager '+root.id+' has more accounts than this sync can display.')}catch{warnings.push('Manager '+root.id+' hierarchy could not be read.')}}
   return {accounts:[...found.values()].sort((a,b)=>Number(a.manager)-Number(b.manager)||a.name.localeCompare(b.name)),warnings}
+ }
+ // The saved route is only a hint. Google must authorize the account on every use.
+ async accountOnRoute(id:string,via:string):Promise<Account|null>{
+  try{
+   const result=await this.search(id,CUSTOMER,via,1)
+   const current=account(result.rows[0]?.customer,via)
+   return current?.id===id?current:null
+  }catch(error){
+   if(error instanceof RuleError&&error.status===403)return null
+   throw error
+  }
  }
  async verifiedAccount(id:string):Promise<{accounts:Account[];warnings:string[]}>{
   const r=await this.request('/customers:listAccessibleCustomers')
@@ -168,7 +179,8 @@ export class AdsReader{
  async manageCampaigns(a:Account,ids?:string[],alertScope?:{packages:string[]}):Promise<{campaigns:ManagedCampaign[];warnings:string[]}>{
   if(ids?.some(id=>!/^\d{1,20}$/.test(id)))throw new RuleError('Invalid campaign ID')
   const where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status IN (ENABLED, PAUSED, REMOVED)"+(alertScope?" AND campaign.status = ENABLED"+(alertScope.packages.length?" AND campaign.app_campaign_setting.app_id IN ("+alertScope.packages.map(gaqlString).join(",")+")":""):"")+(ids?.length?' AND campaign.id IN ('+ids.join(',')+')':'')
-  const config=await this.search(a.id,"SELECT campaign.id, campaign.name, campaign.status, campaign.app_campaign_setting.app_id, campaign.app_campaign_setting.bidding_strategy_goal_type, campaign.geo_target_type_setting.positive_geo_target_type, campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.target_roas.target_roas, campaign.maximize_conversions.target_cpa_micros, campaign.maximize_conversion_value.target_roas, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicitly_shared, campaign_budget.period FROM campaign"+where+(alertScope?" LIMIT 101":""),a.via,alertScope?1:2)
+  const columns="campaign.id, campaign.name, campaign.status, campaign.app_campaign_setting.app_id, campaign.app_campaign_setting.bidding_strategy_goal_type, campaign.bidding_strategy_type, campaign.target_roas.target_roas, campaign.maximize_conversion_value.target_roas, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicitly_shared, campaign_budget.period"+(alertScope?"":", campaign.geo_target_type_setting.positive_geo_target_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.maximize_conversions.target_cpa_micros")
+  const config=await this.search(a.id,"SELECT "+columns+" FROM campaign"+where+(alertScope?" LIMIT 101":""),a.via,alertScope?1:2)
   const number=(x:any)=>x===undefined||x===null||x===''||!Number.isFinite(Number(x))?null:Number(x)
   const campaigns:ManagedCampaign[]=config.rows.flatMap(row=>{
    const c=row.campaign,b=row.campaignBudget;if(!c||!/^\d{1,20}$/.test(String(c.id))||!c.appCampaignSetting?.appId)return []

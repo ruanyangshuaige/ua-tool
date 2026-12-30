@@ -80,7 +80,7 @@ export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  <fieldset disabled={disabled} className="alerts-fieldset">
  <AppScopePicker scope={settings.appScope} apps={state.apps} onChange={scope=>change('appScope',scope)}/>
  <details className="advanced"><summary>Lịch gửi</summary><div className="form-grid alerts-config">
- <Field label="Nhịp kiểm tra" help="Hệ thống thực hiện ở lượt Cron khả dụng sau khi đến hạn. Nhiều tài khoản đến hạn cùng lúc có thể phải chờ thêm."><strong>{ALERT_INTERVAL_MINUTES} phút</strong></Field>
+ <Field label="Nhịp kiểm tra" help="Hệ thống chia các tài khoản theo từng phút để kiểm tra khoảng 15 phút/lượt. Mỗi tài khoản cần bật Enable monitoring và lưu cấu hình một lần."><strong>{ALERT_INTERVAL_MINUTES} phút</strong></Field>
  <Field label="Cooldown per campaign / rule" help="Mỗi campaign nhận tối đa một cảnh báo cho mỗi quy tắc trong ngày. Qua ngày mới, khoảng chờ này vẫn áp dụng nếu lần gửi trước ở sát nửa đêm.">{selectNumber('cooldown',[60,120,240,480,720,1440],'min')}</Field>
  </div>
  </details>
