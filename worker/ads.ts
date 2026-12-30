@@ -1,4 +1,4 @@
-import {reportDay,type AlertDataset,type AlertSettings} from '../src/alerts-model.ts'
+import {alertPackages,reportDay,type AlertDataset,type AlertSettings} from '../src/alerts-model.ts'
 import type {ManagedCampaign,ReportRange} from '../src/manage-model.ts'
 import type {EditOperation} from './manage-plan.ts'
 import type {Operation,OperationLabel} from './publish-plan.ts'
@@ -165,9 +165,9 @@ export class AdsReader{
   const duplicates=result.rows.map(x=>x.campaign?.name||x.adGroup?.name).filter(Boolean)
   if(duplicates.length||result.truncated)throw new RuleError('Name already exists in Google Ads: '+duplicates.join(', ').slice(0,1000)+'. Rename the draft or check Job history.',409)
  }
- async manageCampaigns(a:Account,ids?:string[],alertScope?:{app:string}):Promise<{campaigns:ManagedCampaign[];warnings:string[]}>{
+ async manageCampaigns(a:Account,ids?:string[],alertScope?:{packages:string[]}):Promise<{campaigns:ManagedCampaign[];warnings:string[]}>{
   if(ids?.some(id=>!/^\d{1,20}$/.test(id)))throw new RuleError('Invalid campaign ID')
-  const where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status IN (ENABLED, PAUSED, REMOVED)"+(alertScope?" AND campaign.status = ENABLED"+(alertScope.app?" AND campaign.app_campaign_setting.app_id = "+gaqlString(alertScope.app):""):"")+(ids?.length?' AND campaign.id IN ('+ids.join(',')+')':'')
+  const where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status IN (ENABLED, PAUSED, REMOVED)"+(alertScope?" AND campaign.status = ENABLED"+(alertScope.packages.length?" AND campaign.app_campaign_setting.app_id IN ("+alertScope.packages.map(gaqlString).join(",")+")":""):"")+(ids?.length?' AND campaign.id IN ('+ids.join(',')+')':'')
   const config=await this.search(a.id,"SELECT campaign.id, campaign.name, campaign.status, campaign.app_campaign_setting.app_id, campaign.app_campaign_setting.bidding_strategy_goal_type, campaign.geo_target_type_setting.positive_geo_target_type, campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_cpa.target_cpa_micros, campaign.target_roas.target_roas, campaign.maximize_conversions.target_cpa_micros, campaign.maximize_conversion_value.target_roas, campaign.campaign_budget, campaign_budget.amount_micros, campaign_budget.explicitly_shared, campaign_budget.period FROM campaign"+where+(alertScope?" LIMIT 101":""),a.via,alertScope?1:2)
   const number=(x:any)=>x===undefined||x===null||x===''||!Number.isFinite(Number(x))?null:Number(x)
   const campaigns:ManagedCampaign[]=config.rows.flatMap(row=>{
@@ -192,9 +192,10 @@ export class AdsReader{
  async alertMetrics(a:Account,s:AlertSettings,now:number):Promise<AlertDataset>{
   // Dedicated read-only reports. Do not call manageReport (GEO/group queries are unnecessary).
   if(!a.timeZone||!a.currency||!/^\w{3}$/.test(a.currency))throw new RuleError('Account currency/time zone unavailable')
-  const day=reportDay(now,a.timeZone),config=await this.manageCampaigns(a,undefined,{app:s.app})
-  const campaigns=config.campaigns.filter(c=>c.status==='ENABLED'&&(!s.app||c.app===s.app))
-  if(config.warnings.length||campaigns.length>100)throw new RuleError('Monitoring limit: choose an app with at most 100 enabled campaigns',409)
+  const packages=alertPackages(s.appScope)
+  const day=reportDay(now,a.timeZone),config=await this.manageCampaigns(a,undefined,{packages})
+  const campaigns=config.campaigns.filter(c=>c.status==='ENABLED'&&(!packages.length||packages.includes(c.app)))
+  if(config.warnings.length||campaigns.length>100)throw new RuleError('Phạm vi theo dõi vượt 100 campaign đang bật hoặc báo cáo chưa đầy đủ. Hãy thu hẹp danh sách app.',409)
   const daily:AlertDataset['daily']=Object.create(null),warnings:string[]=[]
   const data:AlertDataset={campaigns,currency:a.currency,timeZone:a.timeZone,day,daily,warnings}
   if(!campaigns.length)return data

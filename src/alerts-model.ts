@@ -10,36 +10,52 @@ export const RULE_LABEL:Record<RuleKey,string>={
 export const ALERT_INTERVAL_MINUTES=15
 export const ALERT_INTERVAL_MS=ALERT_INTERVAL_MINUTES*60_000
 
+export const ALERT_APP_LIMIT=30
+export type AlertAppScope={mode:'all'}|{mode:'selected';packages:string[]}
+export function alertPackages(scope:AlertAppScope){
+ return scope.mode==='selected'?scope.packages:[]
+}
 type RuleConfig={enabled:boolean}
 export type AlertSettings={
  ruleVersion:2
- enabled:boolean;cooldown:number;app:string
+ enabled:boolean;cooldown:number;appScope:AlertAppScope
  cpiBudget:RuleConfig;roasBudget:RuleConfig;zeroInstalls:RuleConfig&{minSpend:number};doubleBudget:RuleConfig
 }
 
 export const alertDefaults=():AlertSettings=>({
- ruleVersion:2,enabled:false,cooldown:240,app:'',
+ ruleVersion:2,enabled:false,cooldown:240,appScope:{mode:'all'},
  cpiBudget:{enabled:true},roasBudget:{enabled:true},
  zeroInstalls:{enabled:true,minSpend:20},doubleBudget:{enabled:true},
 })
 
 const finite=(x:unknown,min:number,max:number)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max
 export function addAlertDefaults(settings:unknown):unknown{
- if(!settings||typeof settings!=='object'||'ruleVersion' in settings)return settings
+ if(!settings||typeof settings!=='object')return settings
  const old=settings as Record<string,any>
+ const appScope = 'appScope' in old ? old.appScope : old.app
+  ? {mode:'selected',packages:[old.app]}
+  : {mode:'all'}
+ if('ruleVersion' in old)return {...old,appScope}
  const defaults=alertDefaults()
  const minSpend=old.noResults?.minSpend
- return {...defaults,cooldown:old.cooldown,app:old.app,
+ return {...defaults,cooldown:old.cooldown,appScope,
   zeroInstalls:{enabled:true,minSpend:finite(minSpend,.01,1e7)?minSpend:defaults.zeroInstalls.minSpend}}
 }
 
+function validAppScope(scope:any):scope is AlertAppScope {
+ if(scope?.mode==='all')return true
+ const packages=scope?.packages
+ return scope?.mode==='selected'&&Array.isArray(packages)&&packages.length>0&&packages.length<=ALERT_APP_LIMIT
+  &&new Set(packages).size===packages.length
+  &&packages.every(p=>typeof p==='string'&&p.length<=170&&/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(p))
+}
 export function validSettings(x:any):x is AlertSettings{
- if(!x||x.ruleVersion!==2||typeof x.enabled!=='boolean'||![60,120,240,480,720,1440].includes(x.cooldown)||typeof x.app!=='string'||x.app.length>170||x.app&&!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(x.app))return false
+ if(!x||x.ruleVersion!==2||typeof x.enabled!=='boolean'||![60,120,240,480,720,1440].includes(x.cooldown)||!validAppScope(x.appScope))return false
  return RULES.every(k=>typeof x[k]?.enabled==='boolean')&&finite(x.zeroInstalls.minSpend,.01,1e7)
 }
 
 export const cleanSettings=(s:AlertSettings):AlertSettings=>({
- ruleVersion:2,enabled:s.enabled,app:s.app,cooldown:s.cooldown,
+ ruleVersion:2,enabled:s.enabled,appScope:s.appScope.mode==='all'?{mode:'all'}:{mode:'selected',packages:[...s.appScope.packages]},cooldown:s.cooldown,
  cpiBudget:{enabled:s.cpiBudget.enabled},roasBudget:{enabled:s.roasBudget.enabled},
  zeroInstalls:{enabled:s.zeroInstalls.enabled,minSpend:s.zeroInstalls.minSpend},doubleBudget:{enabled:s.doubleBudget.enabled},
 })
@@ -59,10 +75,11 @@ export function reportDay(now:number,timeZone:string){
 
 export function evaluateAlerts(data:AlertDataset,s:AlertSettings):Evaluation[]{
  const out:Evaluation[]=[]
+ const packages=new Set(alertPackages(s.appScope))
  const money=(n:number)=>num(n)+' '+data.currency
  for(const c of data.campaigns){
   const daily=data.daily[c.id]
-  if(!daily||(s.app&&s.app!==c.app))continue
+  if(!daily||(packages.size>0&&!packages.has(c.app)))continue
   const add=(rule:RuleKey,bad:boolean,reason:string,severity:Evaluation['severity'])=>out.push({
    campaignId:c.id,name:c.name,app:c.app,rule,window:data.day,bad,reason,severity,
   })

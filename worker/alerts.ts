@@ -3,7 +3,7 @@ import {RuleError} from '../src/sync-model'
 import {digest} from './publish-plan'
 import type {User} from '../src/model'
 import type {Account} from '../src/ads-types'
-import {ALERT_INTERVAL_MS,RULES,addAlertDefaults,alertDefaults,cleanSettings,validSettings,evaluateAlerts,notificationCandidates,RULE_LABEL,type AlertSettings,type AlertEvent,type AlertStatus,type Incident,type Candidate,type Evaluation} from '../src/alerts-model'
+import {ALERT_INTERVAL_MS,RULES,alertPackages,addAlertDefaults,alertDefaults,cleanSettings,validSettings,evaluateAlerts,notificationCandidates,RULE_LABEL,type AlertSettings,type AlertEvent,type AlertStatus,type Incident,type Candidate,type Evaluation} from '../src/alerts-model'
 
 export interface AlertsEnv extends AdsEnv{ALERTS_ENABLED?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_CHAT_ID?:string}
 type Sub={customer_id:string;user_id:string;email:string;subject:string;settings:string;revision:number;enabled:number;destination_hash:string;next_due:number;lease_until:number;run_token:string;last_run:number|null;last_status:string;last_error:string}
@@ -79,7 +79,15 @@ export async function saveAlertSettings(e:AlertsEnv,u:User,body:any,audit:Audit)
  if((row?.revision||0)!==body.revision)throw new RuleError('Settings changed in another tab. Refresh and try again.',409)
  if(settings.enabled&&(!botConfigured(e)||body.consent!==true))throw new RuleError('Configure Telegram and confirm that the destination group is authorized for this account.')
  if(settings.enabled&&!RULES.some(k=>settings[k].enabled))throw new RuleError('Enable at least one rule.')
- if(settings.enabled&&settings.app){const catalog=await v.client.manageCampaigns(v.account,undefined,{app:settings.app});if(!catalog.campaigns.some(c=>c.app===settings.app&&c.status==='ENABLED'))throw new RuleError('App has no verified enabled Android App campaign.')}
+
+ const packages=alertPackages(settings.appScope)
+ if(settings.enabled){
+  const catalog=await v.client.manageCampaigns(v.account,undefined,{packages})
+  if(catalog.warnings.length||catalog.campaigns.length>100)throw new RuleError('Hãy chọn phạm vi có tối đa 100 campaign đang bật.')
+  const enabledApps=new Set(catalog.campaigns.filter(c=>c.status==='ENABLED').map(c=>c.app))
+  const missing=packages.filter(pkg=>!enabledApps.has(pkg))
+  if(missing.length)throw new RuleError('App không có campaign Android đang bật trong tài khoản này: '+missing.join(', '))
+ }
  const actor=await linked(e,u.id,u.email);if(!actor||actor.subject!==v.subject)throw new RuleError('Access revoked',403)
  const update=row?
   e.DB.prepare("UPDATE alert_subscriptions SET settings=?,revision=revision+1,enabled=?,destination_hash=?,next_due=?,lease_until=0,run_token='',last_status='',last_error='' WHERE customer_id=? AND user_id=? AND email=? AND subject=? AND revision=?").bind(JSON.stringify(settings),settings.enabled?1:0,dest,now,id,u.id,u.email,v.subject,row.revision):

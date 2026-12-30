@@ -43,7 +43,7 @@ test('legacy subscriptions require an explicit save, keeping scope and schedule'
  const next=addAlertDefaults(old)
  assert(validSettings(next))
  assert.equal(next.enabled,false)
- assert.equal(next.app,old.app)
+ assert.deepEqual(next.appScope,{mode:'selected',packages:[old.app]})
  assert.equal(next.cooldown,240)
  assert.equal(next.zeroInstalls.minSpend,35)
  assert(!validSettings({...next,zeroInstalls:{enabled:true,minSpend:-1}}))
@@ -63,4 +63,20 @@ test('duplicate windows and cooldown suppress repeated messages',()=>{
  assert.equal(notificationCandidates([next],old,settings,now+60000).candidates.length,0)
  assert.equal(notificationCandidates([next],old,settings,now+settings.cooldown*60000).candidates.length,1)
  assert.equal(notificationCandidates([{...next,bad:false}],old,settings,now+60000).candidates.length,0)
+})
+
+test('custom app scope filters all rules and preserves the previous single-app settings',()=>{
+ const data=dataset()
+ data.campaigns[1].app='com.other.app'
+ const previous=addAlertDefaults({...settings,appScope:undefined,app:'com.test.app'})
+ assert(!validSettings(previous))
+ const {appScope,...v2}=settings
+ const upgraded=addAlertDefaults({...v2,enabled:true,app:'com.test.app'})
+ assert(validSettings(upgraded))
+ assert.equal(upgraded.enabled,true)
+ assert.deepEqual(upgraded.appScope,{mode:'selected',packages:['com.test.app']})
+ assert.deepEqual(evaluateAlerts(data,upgraded).filter(e=>e.bad).map(e=>e.rule),['cpiBudget','doubleBudget'])
+ assert(!validSettings({...settings,appScope:{mode:'selected',packages:[]}}))
+ assert(!validSettings({...settings,appScope:{mode:'selected',packages:["quoted'"]}}))
+ assert.deepEqual(matches(data).map(e=>e.rule).sort(),[...RULES].sort())
 })
