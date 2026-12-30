@@ -26,13 +26,23 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:
 }}]}))
 try{
  const db=await mf.getD1Database('DB')
- const sql=(await Promise.all(['0001_workspace.sql','0002_ads_read.sql','0003_live_builder.sql','0004_live_ui_preferences.sql','0005_ads_publish.sql'].map(x=>readFile('migrations/'+x,'utf8')))).join('\n')
+ const sql=(await Promise.all(['0001_workspace.sql','0002_ads_read.sql','0003_live_builder.sql','0004_live_ui_preferences.sql','0005_ads_publish.sql','0008_spy.sql'].map(x=>readFile('migrations/'+x,'utf8')))).join('\n')
  for(const line of sql.split('\n').filter(x=>x.trim()&&!x.trim().startsWith('--')).join('\n').split(';').filter(x=>x.trim()))await db.prepare(line).run()
  const seed=execFileSync(process.execPath,['--experimental-strip-types','tests/seed-local.ts'],{encoding:'utf8'}).trim()
  for(const line of seed.split('\n'))await db.prepare(line).run()
  for(let i=0;i<2;i++){const u=identities[i],subject='test-google-sub-'+u.id;await db.prepare('INSERT INTO ads_credentials VALUES (?,?,?,?)').bind(u.id,u.email,subject,await seal(key,{user_id:u.id,email:u.email,subject},{access:'test-'+(i+1),expires:Date.now()+3600000})).run()}
  const call=async(who,customerId,changes,revision)=>{const r=await mf.dispatchFetch('http://localhost/api/live/builder',{method:'POST',headers:{Origin:'http://localhost','Content-Type':'application/json',Cookie:'ua_session='+String(who).repeat(64)},body:JSON.stringify({customerId,changes,revision})});return {status:r.status,body:await r.json()}}
  assert.equal((await call(0,id)).status,401)
+ const spy=(who,data)=>mf.dispatchFetch('http://localhost/api/spy',{method:data?'POST':'GET',headers:{Origin:'http://localhost','Content-Type':'application/json',Cookie:'ua_session='+String(who).repeat(64)},body:JSON.stringify(data)})
+ assert.equal((await spy(9)).status,401)
+ const sample={platform:'Meta',advertiser:'Fixture',url:'https://example.invalid/1',geo:'DE',lang:'de',vertical:'IPTV',format:'Video',first:'2025-01-01',last:'2025-01-02'}
+ assert.equal((await spy(1,{op:'watch',data:'Fixture'})).status,200)
+ assert.equal((await spy(1,{op:'import',data:[sample,sample]})).status,200)
+ assert.equal((await spy(1,{op:'save',data:{...sample,app:'T1'}})).status,200)
+ const library=await (await spy(2)).json()
+ assert.equal(library.items.length,1);assert.equal(library.items[0].app,'T1')
+ assert.deepEqual(library.watches,['fixture'])
+ console.log('PASS: Spy authentication, tracking, duplicate suppression, shared library')
  const a=await call(1,id);assert.equal(a.status,200,JSON.stringify(a));assert.equal(a.body.state.accounts[0].id,'ads:'+id)
  assert.equal((await call(2,id)).status,403)
  const b=await call(2,other);assert.equal(b.status,200,JSON.stringify(b));assert.equal(b.body.state.accounts[0].id,'ads:'+other)

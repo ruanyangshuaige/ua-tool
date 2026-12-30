@@ -1,3 +1,4 @@
+import {spyApi,notifySpy,type SpyEnv} from './spy'
 import {alertStatus,saveAlertSettings,releaseAlerts,previewAlerts,telegramAdmin,runScheduledAlerts,type AlertsEnv} from './alerts'
 import {manageRead,manageValidate,manageApply} from './manage'
 import {validatePublish,createPublish,publishHistory,existingCampaigns,writeEnabled,type PublishEnv} from './publish'
@@ -8,7 +9,7 @@ import {ADS_SCOPE,configured,saveGrant,connection,disconnect,accessToken,AdsRead
 import {verifyGoogleToken,type GoogleIdentity} from './google'
 import {initialState,normalizeEmail,emailList,validEmail,uid,type State,type User,type Audit} from '../src/model'
 import {emptyState,collections,idOf,visibleState,authorizeChanges,RuleError,type Snapshot,type Kind} from '../src/sync-model'
-interface Env extends PublishEnv,AlertsEnv{GOOGLE_ADS_MANAGE_ENABLED?:string;GOOGLE_ADS_MANAGE_EMAILS?:string;DB:D1Database;ASSETS:Fetcher;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;APP_ORIGIN?:string;BOOTSTRAP_ADMIN_EMAILS?:string}
+interface Env extends PublishEnv,AlertsEnv,SpyEnv{GOOGLE_ADS_MANAGE_ENABLED?:string;GOOGLE_ADS_MANAGE_EMAILS?:string;DB:D1Database;ASSETS:Fetcher;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;APP_ORIGIN?:string;BOOTSTRAP_ADMIN_EMAILS?:string}
 const MAX_BODY=2_000_000
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers})
@@ -88,6 +89,7 @@ async function api(req:Request,env:Env):Promise<Response>{
   return new Response(JSON.stringify({ok:true}),{headers:{...headers,'Content-Type':'application/json','Set-Cookie':setCookie('ua_session','',0,url.protocol==='https:')}})
  }
  const user=await auth(req,env)
+ if(path==='/api/spy')return spyApi(req,env,user)
  if(path==='/api/ads/status'&&req.method==='GET')return json(await connection(env,user.id))
  if(path==='/api/ads/disconnect'&&req.method==='POST'){await disconnect(env,user.id);await auditStmt(env.DB,user.email,'Disconnect Google Ads','Google Ads',null,null).run();return json({ok:true})}
  if((path==='/api/ads/accounts'||path==='/api/ads/conversions')&&req.method==='POST'){
@@ -168,7 +170,7 @@ async function api(req:Request,env:Env):Promise<Response>{
  }
  throw new RuleError('Not found',404)
 }
-export default {async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(runScheduledAlerts(env).catch(()=>console.error("Monitoring scheduler failed; check D1 migration and quota.")))},async fetch(req:Request,env:Env):Promise<Response>{
+export default {async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){if(_controller.scheduledTime%21600000===0)ctx.waitUntil(notifySpy(env).catch(()=>console.error("Spy notification failed")));ctx.waitUntil(runScheduledAlerts(env).catch(()=>console.error("Monitoring scheduler failed; check D1 migration and quota.")))},async fetch(req:Request,env:Env):Promise<Response>{
  try{if(new URL(req.url).pathname.startsWith('/api/'))return await api(req,env);return env.ASSETS.fetch(req)}
  catch(e){if(e instanceof RuleError)return json({error:e.message},e.status);console.error('UA workspace operation failed',e instanceof Error?e.message.slice(0,200):'unknown');return json({error:'Workspace unavailable. Check D1 binding, schema and free-plan limits.'},503)}
 }}

@@ -1,0 +1,136 @@
+.viapp-spy {
+  --paper: var(--panel);
+  --line: var(--border);
+  overflow-wrap: anywhere;
+
+  header,
+  nav,
+  button,
+  header strong {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  header {
+    background: var(--paper);
+    padding: 16px 5%;
+    border-bottom: 1px solid var(--line);
+  }
+  header strong {
+    font-size: 20px;
+    letter-spacing: 1px;
+  }
+  nav {
+    margin: auto;
+  }
+  b {
+    display: grid;
+    place-items: center;
+    background: #5146dd;
+    color: white;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    font-size: 19px;
+  }
+  main {
+    max-width: 1380px;
+    margin: auto;
+    padding: 38px 5%;
+  }
+  h1 {
+    font-size: clamp(24px, 3vw, 34px);
+    letter-spacing: -1px;
+    font-weight: 730;
+  }
+  h2 {
+    font-size: 20px;
+    font-weight: 650;
+    margin: 12px 0;
+  }
+  small,
+  p {
+    color: var(--muted);
+  }
+  small {
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .spy-panel {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    padding-inline: 20px;
+    box-shadow: 0 3px 9px #16204704;
+  }
+  .spy-panel:not(.py-14) {
+    padding-block: 20px;
+  }
+  button,
+  .inline-flex,
+  input,
+  textarea,
+  select {
+    padding: 9px 13px;
+    border-radius: 9px;
+    min-width: 0;
+  }
+  input,
+  select,
+  textarea,
+  .border,
+  .border-t {
+    border-color: var(--line);
+  }
+  input,
+  select,
+  textarea {
+    border-width: 1px;
+    background: var(--paper);
+    max-width: 100%;
+  }
+  select {
+    max-width: 190px;
+  }
+  button,
+  select {
+    cursor: pointer;
+  }
+  button svg,
+  a svg {
+    width: 17px;
+    height: 17px;
+  }
+  .active,
+  nav button:hover {
+    background: #6554ed15;
+    color: light-dark(#5043ce, #b0aaff);
+  }
+  a.spy-panel:hover {
+    border-color: #7669fd;
+  }
+  [role="status"] {
+    margin-bottom: 15px;
+    color: light-dark(#5043ce, #b0aaff);
+  }
+
+  .spy-panel.flex input:not([type="checkbox"]),
+  .spy-panel.flex select {
+    width: auto;
+  }
+  .spy-panel.flex input.grow {
+    min-width: 160px;
+  }
+  main {
+    padding: 18px 0;
+    margin: 0;
+    max-width: none;
+  }
+  header {
+    border-radius: 12px;
+  }
+  .fixed {
+    z-index: 1000;
+  }
+}
