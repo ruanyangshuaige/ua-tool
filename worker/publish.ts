@@ -28,7 +28,17 @@ async function prepare(env:PublishEnv,u:User,shared:State,body:any){
  const s=catalogState(catalog,u,shared,JSON.parse(row.data))
  const rows=selectRows(s,input),wanted=requiredTargets(s,rows),targets=await client.resolveTargets(catalog.account,wanted.geo,wanted.lang)
  const existing=input.mode.kind==='groups'?(await client.appCampaigns(catalog.account,input.mode.campaignId))[0]:undefined
- const plan=await makePlan(s,input,targets,existing)
+ const taken:string[]=[]
+ if(input.mode.kind==='campaigns'){
+  const [google,claims]=await Promise.all([
+   client.campaignNames(catalog.account),
+   env.DB.prepare("SELECT c.claim_key,j.status FROM ads_publish_claims c JOIN ads_publish_jobs j ON j.id=c.job_id WHERE c.customer_id=? AND c.claim_key LIKE 'campaign:%'").bind(cid).all<{claim_key:string;status:string}>()
+  ])
+  // Never auto-suffix an uncertain/pending job. Existing collision checks must still block it.
+  const blocked=new Set(claims.results.filter(c=>c.status!=='CREATED').map(c=>c.claim_key.slice(9)))
+  taken.push(...google.filter(n=>!blocked.has(n.trim().toLowerCase())),...claims.results.filter(c=>c.status==='CREATED').map(c=>c.claim_key.slice(9)))
+ }
+ const plan=await makePlan(s,input,targets,existing,taken)
  const hash=await digest(JSON.stringify({customerId:cid,via:catalog.account.via,operations:plan.operations,claims:plan.claims,summary:plan.summary}))
  return {input,cid,row,client,account:catalog.account,plan,hash,existing}
 }

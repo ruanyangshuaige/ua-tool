@@ -152,6 +152,11 @@ export class AdsReader{
   const result=await this.search(a.id,query,a.via,1)
   return result.rows.flatMap(x=>{const c=x.campaign;if(!c||!/^\d{1,20}$/.test(String(c.id))||!['PAUSED','ENABLED'].includes(c.status)||c.appCampaignSetting?.appStore!=='GOOGLE_APP_STORE'||!c.appCampaignSetting?.appId)return [];return [{id:String(c.id),name:String(c.name),status:c.status,app:c.appCampaignSetting.appId}]})
  }
+ async campaignNames(a:Account):Promise<string[]>{
+  const result=await this.search(a.id,"SELECT campaign.name FROM campaign WHERE campaign.status != REMOVED",a.via,3)
+  if(result.truncated)throw new RuleError('Campaign name lookup incomplete. Please contact the administrator.',409)
+  return result.rows.map(x=>x.campaign?.name).filter(Boolean)
+ }
  async checkNames(a:Account,names:string[],campaignId?:string){
   if(!names.length)return
   if(campaignId&&!/^\d{1,20}$/.test(campaignId))throw new RuleError('Invalid campaign ID')

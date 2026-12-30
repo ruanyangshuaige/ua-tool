@@ -7,6 +7,7 @@ import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare'
 import {build} from 'esbuild'
 import {seal} from '../worker/ads.ts'
 import {initialState,newCampaign,autoBidding} from '../src/model.ts'
+const occupied=['Test real CPI','Test real CPI (2)']
 const id='1234567890',other='9876543210',key='a'.repeat(64),calls=[],mutations=[];let outcome='ok'
 const identities=initialState().users
 const code=(await build({entryPoints:['worker/index.ts'],bundle:true,write:false,format:'esm',platform:'browser',target:'es2022'})).outputFiles[0].text
@@ -33,6 +34,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:
  if(q.includes('FROM conversion_action'))return Response.json({results:[{conversionAction:{id:'1',name:'Google Play installs',appId:'com.demo.iptv',status:'ENABLED',type:'GOOGLE_PLAY_DOWNLOAD',primaryForGoal:true,ownerCustomer:'customers/'+customer,resourceName:'customers/'+customer+'/conversionActions/1'}},{conversionAction:{id:'2',name:'Firebase ad revenue',appId:'com.demo.iptv',status:'ENABLED',type:'FIREBASE_ANDROID_CUSTOM',primaryForGoal:true,firebaseSettings:{eventName:'ad_impression'},valueSettings:{alwaysUseDefaultValue:false,defaultValue:0},ownerCustomer:'customers/'+customer,resourceName:'customers/'+customer+'/conversionActions/2'}}]})
  if(q.includes('FROM geo_target_constant'))return Response.json({results:[{geoTargetConstant:{countryCode:'US',resourceName:'geoTargetConstants/2840',targetType:'Country',status:'ENABLED'}}]})
  if(q.includes('FROM language_constant'))return Response.json({results:[{languageConstant:{name:'English',code:'en',resourceName:'languageConstants/1000'}}]})
+ if(q==='SELECT campaign.name FROM campaign WHERE campaign.status != REMOVED')return Response.json({results:occupied.map(name=>({campaign:{name}}))})
  if(q.includes('FROM ad_group WHERE')||q.includes('campaign.name IN'))return Response.json({results:[]})
  if(q.includes('campaign.advertising_channel_sub_type = APP_CAMPAIGN'))return Response.json({results:[{campaign:{id:'333',name:'Actual Existing App',status:'ENABLED',appCampaignSetting:{appId:'com.demo.iptv',appStore:'GOOGLE_APP_STORE'}}}]})
  if(q.includes('FROM campaign WHERE'))return Response.json({results:[{campaign:{appCampaignSetting:{appId:'com.demo.iptv',appStore:'GOOGLE_APP_STORE'}}}]})
@@ -63,6 +65,12 @@ try{
  outcome='validation-error';let validation=await publish(1,'validate',input);assert.equal(validation.status,400,JSON.stringify(validation));assert.match(validation.body.error,/INVALID_AMOUNT/)
  outcome='ok';validation=await publish(1,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));assert.equal(validation.body.job.status,'VALIDATED');assert(mutations.every(x=>x.body.validateOnly))
  const ticket=validation.body.job.id
+ assert.equal(validation.body.job.summary.campaigns[0].name,'Test real CPI (3)')
+ occupied.push('Test real CPI (3)')
+ const race=await publish(1,'create',{...input,validationId:ticket,confirm:'CREATE_PAUSED'})
+ assert.equal(race.status,409)
+ assert.equal(mutations.filter(x=>!x.body.validateOnly).length,0)
+ occupied.pop()
  assert.equal((await publish(2,'create',{...input,validationId:ticket,confirm:'CREATE_PAUSED'})).status,403)
  assert.equal((await publish(1,'create',{...input,validationId:ticket,confirm:'wrong'})).status,400)
  // Changed selection cannot reuse validation, and stale plan revision is rejected.
@@ -70,6 +78,7 @@ try{
  assert.equal(mutations.filter(x=>!x.body.validateOnly).length,0)
  const requests=await Promise.all([publish(1,'create',{...input,validationId:ticket,confirm:'CREATE_PAUSED'}),publish(1,'create',{...input,validationId:ticket,confirm:'CREATE_PAUSED'})]);const real=requests.find(x=>x.body.job?.status==='CREATED');assert(real,JSON.stringify(requests));assert.equal(real.status,200);assert.equal(real.body.job.status,'CREATED',JSON.stringify(real));assert(real.body.job.receipt.some(x=>x.kind==='campaign'))
  assert.equal(mutations.filter(x=>!x.body.validateOnly).length,1)
+ assert.equal(mutations.find(x=>!x.body.validateOnly).body.mutateOperations.find(x=>x.campaignOperation).campaignOperation.create.name,'Test real CPI (3)')
  const repeat=await publish(1,'create',{...input,validationId:ticket,confirm:'CREATE_PAUSED'});assert.equal(repeat.body.job.status,'CREATED');assert.equal(mutations.filter(x=>!x.body.validateOnly).length,1)
  assert.equal((await publish(1,'validate',input)).status,409)
  const list=await publish(1,'history?customerId='+id);assert.equal(list.body.jobs[0].id,ticket);assert.deepEqual((await publish(2,'history?customerId='+id)).body.jobs,[])
@@ -85,7 +94,7 @@ try{
  const groups={customerId:id,expectedRevision:clean.body.revision,mode:{kind:'groups',campaignId:'333',groups:[{id:'g-1',name:'New paused group',creativeId:'creative1'}]},images:{},nonPolitical:true}
  validation=await publish(1,'validate',groups);assert.equal(validation.status,200,JSON.stringify(validation));const g=await publish(1,'create',{...groups,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'});assert.equal(g.body.job.status,'CREATED',JSON.stringify(g));assert(!mutations.at(-1).body.mutateOperations.some(x=>x.campaignOperation||x.campaignBudgetOperation))
  // Unknown outcome: permanent claim, no blind retry. Definitive rejection: claim released.
- const d2=await makeDraft(1,clean,'Test real ROAS unknown','Roas');input=makeInput(id,d2.saved,d2.row);validation=await publish(1,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));outcome='unknown';const unk=await publish(1,'create',{...input,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'});assert.equal(unk.body.job.status,'UNKNOWN');outcome='ok';assert.equal((await publish(1,'validate',input)).status,409)
+ const d2=await makeDraft(1,clean,'Test real CPI','Roas');input=makeInput(id,d2.saved,d2.row);validation=await publish(1,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));assert.equal(validation.body.job.summary.campaigns[0].name,'Test real CPI (4)');outcome='unknown';const unk=await publish(1,'create',{...input,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'});assert.equal(unk.body.job.status,'UNKNOWN');outcome='ok';assert.equal((await publish(1,'validate',input)).status,409)
  const d3=await makeDraft(1,d2.saved,'Test rejected then retry');input=makeInput(id,d3.saved,d3.row);validation=await publish(1,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));outcome='reject';const rejected=await publish(1,'create',{...input,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'});assert.equal(rejected.body.job.status,'REJECTED');outcome='ok';assert.equal((await publish(1,'validate',input)).status,200)
  // Validation still works for a whitelisted UA not allowed to write.
  const d4=await makeDraft(2,b,'Validate only UA');input=makeInput(other,d4.saved,d4.row);validation=await publish(2,'validate',input);assert.equal(validation.status,200,JSON.stringify(validation));assert.equal(validation.body.writeEnabled,false);assert.equal((await publish(2,'create',{...input,validationId:validation.body.job.id,confirm:'CREATE_PAUSED'})).status,403)

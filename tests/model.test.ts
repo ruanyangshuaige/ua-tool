@@ -18,3 +18,21 @@ test('ROAS requires dynamic ad impression value, preserves both selections on cl
 import {accessibleAccounts,migrateAccountGrants,findDemoUser} from '../src/model.ts'
 test('mock directory resolves normalized emails and never confers Ads access through workspace Admin role',()=>{const s=initialState();assert.deepEqual(accessibleAccounts(s,' LINH@DEMO.LOCAL ').map(a=>a.id),['account1']);assert.equal(accessibleAccounts(s,'minh@demo.local').length,2);s.accounts[0].sharedEmails='linh@demo.local';s.accounts[1].sharedEmails='minh@demo.local';assert.equal(accessibleAccounts(s,'admin@demo.local').length,0);assert.equal(accessibleAccounts(s,'unknown@demo.local').length,0);s.users[2].active=false;assert.equal(accessibleAccounts(s,'linh@demo.local').length,0)})
 test('legacy grant migration preserves prior permissions once and explicit empty grants never fall back to IDs',()=>{const s=initialState();for(const a of s.accounts){delete a.sharedEmails;delete a.customerId}const migrated=migrateAccountGrants(s);assert.equal(accessibleAccounts(migrated,'admin@demo.local').length,2);assert.equal(accessibleAccounts(migrated,'linh@demo.local').length,1);migrated.accounts[0].sharedEmails='';assert.equal(accessibleAccounts(migrateAccountGrants(migrated),'linh@demo.local').length,0);assert.equal(findDemoUser(migrated,' MINH@DEMO.LOCAL ')?.id,'ua1')})
+import {uniqueCampaignNames,resolveDraftNames} from '../src/model.ts'
+test('campaign numbering reserves requested names, fills holes and keeps original drafts',()=>{
+ const s=initialState(),rows=['A','A','A (2)','B'].map(nameOverride=>newCampaign({nameOverride}))
+ const allocated=uniqueCampaignNames(rows,s,['a','A (4)'])
+ assert.deepEqual(allocated.map(c=>campaignName(c,s)),['A (3)','A (5)','A (2)','B'])
+ assert.equal(rows[0].nameOverride,'A')
+ assert.equal(uniqueCampaignNames([newCampaign({nameOverride:'A (2)'})],s,['A','A (2)'])[0].nameOverride,'A (3)')
+ const long='a'.repeat(250)+'🚀abc'
+ const result=uniqueCampaignNames([newCampaign({nameOverride:long})],s,[long])[0].nameOverride
+ assert.equal(result,'a'.repeat(250)+' (2)')
+})
+test('same name allowed in different accounts, automatic names remain dynamic',()=>{
+ const s=initialState(),one=newCampaign({nameOverride:'A',account:'a'}),two=newCampaign({nameOverride:'A',account:'b'})
+ const draft=resolveDraftNames([one,two,cloneCampaign(one)],{...s,campaigns:[]})
+ assert.deepEqual(draft.map(c=>c.nameOverride),['A','A','A (2)'])
+ const auto=newCampaign({nameOverride:''})
+ assert.equal(uniqueCampaignNames([auto],s)[0].nameOverride,'')
+})

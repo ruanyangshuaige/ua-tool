@@ -32,6 +32,37 @@ export const token=(s:string)=>s.trim().replace(/\s+/g,'').replace(/_/g,'')
 export const youtubeId=(s:string)=>{try{const u=new URL(s); if(!['https:','http:'].includes(u.protocol))return null;const host=u.hostname.toLowerCase().replace(/^www\./,'');let id=host==='youtu.be'?u.pathname.split('/')[1]:['youtube.com','m.youtube.com'].includes(host)?u.searchParams.get('v')||(/^\/(shorts|embed|live)\//.test(u.pathname)?u.pathname.split('/')[2]:null):null;return id&&/^[a-zA-Z0-9_-]{11}$/.test(id)?id:null}catch{return null}}
 export function campaignName(c:Campaign,s:Pick<State,'apps'|'markets'>){const a=s.apps.find(x=>x.id===c.app);const m=s.markets.find(x=>x.id===c.market);return c.nameOverride.trim()||[token(a?.code||'APP'),token(a?.name||'App'),token(m?.name||'GEO'),c.type,c.targetEnabled?c.bid.trim():'NoTarget',c.date.split('-').reverse().join('')].join('_')}
 export function newGroup(creativeId='creative1',n=1):Group{return {id:uid(),name:'Ad Group '+String(n).padStart(2,'0'),creativeId,status:'Paused'}}
+// Reserve explicit names before assigning suffixes so a duplicate A cannot take another row's A (2).
+export function uniqueCampaignNames(rows:Campaign[],s:Pick<State,'apps'|'markets'>,taken:Iterable<string>=[]){
+ const used=new Set<string>()
+ const norm=(name:string)=>name.trim().toLowerCase()
+ for(const name of taken)used.add(norm(name))
+ const requested=rows.map(c=>campaignName(c,s))
+ const reserved=new Set(requested.map(norm))
+ const next=new Map<string,number>()
+ return rows.map((row,i)=>{
+  const name=requested[i]
+  if(!used.has(norm(name))){used.add(norm(name));return row}
+  const base=name.replace(/ \(([2-9]|[1-9]\d+)\)$/,'')||name
+  let n=next.get(norm(base))??2, candidate:string
+  do {
+   const suffix=' ('+(n++)+')'
+   const prefix=base.slice(0,255-suffix.length).replace(/[\uD800-\uDBFF]$/,'').trimEnd()
+   candidate=prefix+suffix
+  }while(used.has(norm(candidate))||reserved.has(norm(candidate)))
+  next.set(norm(base),n)
+  used.add(norm(candidate))
+  return {...row,nameOverride:candidate}
+ })
+}
+export function resolveDraftNames(rows:Campaign[],s:State){
+ const result=new Map<string,Campaign>()
+ for(const account of new Set(rows.map(c=>c.account))){
+  const taken=s.campaigns.filter(c=>c.account===account).map(c=>campaignName(c,s))
+  for(const c of uniqueCampaignNames(rows.filter(c=>c.account===account),s,taken))result.set(c.id,c)
+ }
+ return rows.map(c=>result.get(c.id)!)
+}
 export function newCampaign(overrides:Partial<Campaign>={}):Campaign{return {id:uid(),account:'account1',app:'app76',market:'us',type:'CPI',bid:'0.2',budget:'50',date:today(),language:'English',installConversion:'conv-install',inAppConversions:[],targetEnabled:true,nameOverride:'',status:'Paused',groups:[newGroup()],start:today(),end:'',locationOption:'Presence or interest',...overrides}}
 export function cloneCampaign(c:Campaign):Campaign{return {...structuredClone(c),id:uid(),groups:c.groups.map(g=>({...g,id:uid()}))}}
 export const creativeMatchesPackage=(c:Creative,pkg:string)=>!c.appPackage||c.appPackage===pkg

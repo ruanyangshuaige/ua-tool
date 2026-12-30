@@ -1,5 +1,5 @@
 import {appImageCheck,encodedImageDimensions} from '../src/image-spec.ts'
-import {creativeMatchesPackage,campaignName,validateCampaigns,validateCreative,lines,textLines,youtubeId,type State,type Campaign,type Creative} from '../src/model.ts'
+import {creativeMatchesPackage,uniqueCampaignNames,campaignName,validateCampaigns,validateCreative,lines,textLines,youtubeId,type State,type Campaign,type Creative} from '../src/model.ts'
 import {RuleError} from '../src/sync-model.ts'
 import {PUBLISH_IMAGE_LIMIT,type PublishInput,type PublishSummary,type PublishReceipt,type ExistingCampaign} from '../src/publish-types.ts'
 export type Operation=Record<string,{create:Record<string,unknown>}>
@@ -10,13 +10,13 @@ export const codes=(v:string)=>[...new Set(lines(v).map(x=>x.toUpperCase()==='UK
 export const micros=(v:string)=>{if(!/^\d+(\.\d{1,6})?$/.test(v))fail('Budget/CPI must be a positive amount with up to 6 decimals');const n=Math.round(Number(v)*1e6);if(!Number.isSafeInteger(n)||n<=0)fail('Invalid budget/CPI amount');return String(n)}
 const safeName=(s:string)=>{if(!s.trim()||s.length>255||/[\u0000-\u001f\u007f'"\\]/.test(s))fail('Invalid name (quotes, backslash or control characters are not supported for real creation): '+s.slice(0,80));return s.trim()}
 export const gaqlString=(s:string)=>"'"+safeName(s)+"'"
-export function selectRows(s:State,input:PublishInput){
+export function selectRows(s:State,input:PublishInput,taken:string[]=[]){
  if(input.mode.kind!=='campaigns')return []
  const ids=input.mode.draftIds
  if(!Array.isArray(ids)||!ids.length||ids.length>15||new Set(ids).size!==ids.length||ids.some(x=>typeof x!=='string'))fail('Select 1–15 distinct saved draft campaigns per batch')
  const rows=ids.map(id=>s.draft.find(c=>c.id===id))
  if(rows.some(c=>!c))fail('A draft was changed or removed. Save and validate again.')
- const selected=rows as Campaign[]
+ const selected=uniqueCampaignNames(rows as Campaign[],s,taken)
  if(selected.reduce((n,c)=>n+c.groups.length,0)>50)fail('Select at most 50 ad groups per batch')
  // Simulation records are not real campaigns. Actual duplicate checks use Google Ads and persistent claims.
  const errors=validateCampaigns(selected,{...s,campaigns:[]})
@@ -34,10 +34,10 @@ export function requiredTargets(s:State,rows:Campaign[]){
  }
  return {geo:[...geo].sort(),lang:[...lang].sort()}
 }
-export async function makePlan(s:State,input:PublishInput,targets:{geo:Record<string,string>;lang:Record<string,string>},existing?:ExistingCampaign){
+export async function makePlan(s:State,input:PublishInput,targets:{geo:Record<string,string>;lang:Record<string,string>},existing?:ExistingCampaign,taken:string[]=[]){
  const id=input.customerId,root='customers/'+id
  if(s.accounts[0]?.id!=='ads:'+id)fail('Verified account mismatch')
- const rows=selectRows(s,input)
+ const rows=selectRows(s,input,taken)
  const operations:Operation[]=[],labels:OperationLabel[]=[],claims:string[]=[],summary:PublishSummary={campaigns:[],operations:0,account:s.accounts[0].name,customerId:id}
  let temp=0,totalBytes=0
  const next=(kind:string)=>root+'/'+kind+'/-'+(++temp)
