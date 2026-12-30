@@ -243,7 +243,9 @@ export function CreativeSpy({ codes }: { codes: string[] }) {
                 className="w-32"
                 type="number"
                 min="1"
-                placeholder="Ngày tối thiểu"
+                title="Lọc theo số ngày creative được quan sát chạy."
+                  aria-label="Số ngày chạy tối thiểu"
+                  placeholder="Ngày tối thiểu"
                 value={f.days || ""}
                 onChange={(e) => filter({ ...f, days: e.target.value })}
               />
@@ -334,7 +336,8 @@ export function CreativeSpy({ codes }: { codes: string[] }) {
                     e.currentTarget.reset();
                   }}
                 >
-                  <input name="name" required placeholder="Tên advertiser" />
+                  <input name="name" required title="Nhập tên advertiser đúng như trên bản ghi nguồn để đối chiếu cảnh báo."
+                  placeholder="Tên advertiser" />
                   <Button>Theo dõi</Button>
                 </form>
               )}

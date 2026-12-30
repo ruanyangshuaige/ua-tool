@@ -81,3 +81,10 @@ h1{font-size:25px;letter-spacing:-.65px;font-weight:700}h2{font-size:16px;letter
 .alert-rule-group h3{margin:12px 0 8px;font-size:14px}
 
 .alert-field-help{font-size:12px;font-weight:400;line-height:1.45;color:var(--muted)}
+
+.ua-page-guide{margin:0 0 16px;padding:11px 15px;border:1px solid var(--border);border-radius:9px;background:var(--panel)}
+.ua-page-guide summary{cursor:pointer;color:var(--accent);font-weight:650}
+.ua-page-guide dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px 20px;margin:12px 0 2px}
+.ua-page-guide dt{font-weight:650;margin-bottom:3px}
+.ua-page-guide dd{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.ua-field-help{display:block;color:var(--muted);font-weight:400;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
