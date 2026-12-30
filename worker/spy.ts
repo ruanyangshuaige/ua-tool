@@ -1,5 +1,7 @@
+import { configure, sources } from "./spy-sync.ts";
+import type { FeedKeys } from "./spy-feeds.ts";
 import { clean, identity, type Item } from "../src/spy/core.ts";
-export type SpyEnv = {
+export type SpyEnv = FeedKeys & {
   DB: D1Database;
 
   SPY_AI?: Ai;
@@ -88,6 +90,7 @@ export async function spyApi(
     return Response.json(
       {
         ...u,
+        feeds: await sources(e),
         items,
         watches: (
           await s("SELECT name FROM spy_watches").all<{ name: string }>()
@@ -116,6 +119,10 @@ export async function spyApi(
     return new Response("Forbidden", { status: 403 });
   try {
     const { op, data } = await r.json<any>();
+    if (op === "source")
+      return u.role === "admin"
+        ? await configure(e, data, u.email)
+        : new Response("Admin only", { status: 403 });
     if (op === "import") {
       if (!Array.isArray(data) || !data.length || data.length > 40)
         throw Error();

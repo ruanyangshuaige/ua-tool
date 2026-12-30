@@ -10,8 +10,23 @@ import {initialState,newCampaign,autoBidding} from '../src/model.ts'
 const id='1234567890',other='9876543210',key='a'.repeat(64),calls=[]
 const identities=initialState().users
 const code=(await build({entryPoints:['worker/index.ts'],bundle:true,write:false,format:'esm',platform:'browser',target:'es2022'})).outputFiles[0].text
-const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:code,compatibilityDate:'2026-12-24',d1Databases:['DB'],bindings:{GOOGLE_ADS_ENABLED:'true',ADS_TOKEN_KEY:key,GOOGLE_CLIENT_ID:'fake',GOOGLE_CLIENT_SECRET:'fake'},serviceBindings:{ASSETS:async req=>{const path=new URL(req.url).pathname;try{const f=path.startsWith('/assets/')?'dist'+path:'dist/index.html';return new Response(await readFile(f),{headers:{'Content-Type':f.endsWith('.js')?'application/javascript':f.endsWith('.css')?'text/css':'text/html'}})}catch{return new Response('not found',{status:404})}}},outboundService:async req=>{
+const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:code,compatibilityDate:'2026-12-24',d1Databases:['DB'],bindings:{GOOGLE_ADS_ENABLED:'true',ADS_TOKEN_KEY:key,SPY_META_TOKEN:'test-meta',SPY_TIKTOK_KEY:'test-key',SPY_TIKTOK_SECRET:'test-secret',GOOGLE_CLIENT_ID:'fake',GOOGLE_CLIENT_SECRET:'fake'},serviceBindings:{ASSETS:async req=>{const path=new URL(req.url).pathname;try{const f=path.startsWith('/assets/')?'dist'+path:'dist/index.html';return new Response(await readFile(f),{headers:{'Content-Type':f.endsWith('.js')?'application/javascript':f.endsWith('.css')?'text/css':'text/html'}})}catch{return new Response('not found',{status:404})}}},outboundService:async req=>{
  const url=new URL(req.url),token=req.headers.get('authorization'),path=url.pathname
+ if(url.hostname==='storage.googleapis.com'){
+  assert.equal(token,null)
+  assert(req.headers.get('range')?.startsWith('bytes='))
+  const fixture={advertiser_disclosed_name:'Fixture',ad_format_type:'VIDEO',creative_page_url:'https://adstransparency.google.com/advertiser/AR1/creative/CR1',region_stats:[{region_code:'DE',first_shown:'2025-01-01',last_shown:'2025-01-03'}]}
+  return new Response('partial\n'+JSON.stringify(fixture)+'\npartial',{status:206})
+ }
+ if(url.hostname==='graph.facebook.com'){
+  assert.equal(token,'Bearer test-meta')
+  return Response.json({data:[{id:'123456789123456789',page_name:'Test',ad_delivery_start_time:'2025-01-01',ad_creative_bodies:['sample']}]})
+ }
+ if(url.hostname==='open.tiktokapis.com'){
+  if(path==='/v2/oauth/token/')return Response.json({access_token:'local-tiktok'})
+  assert.equal(token,'Bearer local-tiktok')
+  return new Response('{"data":{"ads":[{"advertiser":{"business_name":"Test"},"ad":{"id":9876543210123456789,"first_shown_date":20250101,"last_shown_date":20250103,"videos":[{}]}}]},"error":{"code":"ok"}}',{headers:{'Content-Type':'application/json'}})
+ }
  calls.push({token,path})
  assert.equal(url.hostname,'googleads.googleapis.com')
  const customer=token==='Bearer test-1'?id:token==='Bearer test-2'?other:''
@@ -26,7 +41,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:
 }}]}))
 try{
  const db=await mf.getD1Database('DB')
- const sql=(await Promise.all(['0001_workspace.sql','0002_ads_read.sql','0003_live_builder.sql','0004_live_ui_preferences.sql','0005_ads_publish.sql','0008_spy.sql'].map(x=>readFile('migrations/'+x,'utf8')))).join('\n')
+ const sql=(await Promise.all(['0001_workspace.sql','0002_ads_read.sql','0003_live_builder.sql','0004_live_ui_preferences.sql','0005_ads_publish.sql','0008_spy.sql','0009_spy_sources.sql'].map(x=>readFile('migrations/'+x,'utf8')))).join('\n')
  for(const line of sql.split('\n').filter(x=>x.trim()&&!x.trim().startsWith('--')).join('\n').split(';').filter(x=>x.trim()))await db.prepare(line).run()
  const seed=execFileSync(process.execPath,['--experimental-strip-types','tests/seed-local.ts'],{encoding:'utf8'}).trim()
  for(const line of seed.split('\n'))await db.prepare(line).run()
@@ -43,6 +58,26 @@ try{
  assert.equal(library.items.length,1);assert.equal(library.items[0].app,'T1')
  assert.deepEqual(library.watches,['fixture'])
  console.log('PASS: Spy authentication, tracking, duplicate suppression, shared library')
+ const runSource=(who,platform,action='once',geo='DE')=>spy(who,{op:'source',data:{platform,term:'Fixture',geo,action}})
+ assert.equal((await runSource(2,'Google')).status,403)
+ assert.equal((await runSource(1,'Meta','once','JP')).status,400)
+ for(const p of ['Google','TikTok','Meta']){
+  const response=await runSource(1,p,'auto')
+  const message=await response.text()
+  assert(message.includes('1 thêm/cập nhật'),message)
+ }
+ const result=await (await spy(1)).json()
+ assert.equal(result.feeds.filter(x=>x.enabled).length,3)
+ assert(result.items.some(x=>x.url.endsWith('9876543210123456789')))
+ assert(!JSON.stringify(result).includes('test-meta'))
+ const google=result.items.find(x=>x.platform==='Google')
+ assert.equal((await spy(1,{op:'save',data:{...google,app:'T2'}})).status,200)
+ assert.equal((await runSource(1,'Google')).status,200)
+ const again=await (await spy(1)).json()
+ assert.equal(again.items.length,4)
+ assert.equal(again.items.find(x=>x.platform==='Google').app,'T2')
+ for(const p of ['Google','TikTok','Meta'])assert.equal((await runSource(1,p,'stop')).status,200)
+ console.log('PASS: Spy connectors, roles, schedule controls, 64-bit IDs and upsert (synthetic upstream)')
  const a=await call(1,id);assert.equal(a.status,200,JSON.stringify(a));assert.equal(a.body.state.accounts[0].id,'ads:'+id)
  assert.equal((await call(2,id)).status,403)
  const b=await call(2,other);assert.equal(b.status,200,JSON.stringify(b));assert.equal(b.body.state.accounts[0].id,'ads:'+other)

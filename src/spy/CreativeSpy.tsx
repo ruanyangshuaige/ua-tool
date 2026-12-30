@@ -1,3 +1,4 @@
+import { Sources, type Source } from "./Sources";
 import { useEffect, useState } from "react";
 import {
   Compass,
@@ -32,6 +33,7 @@ const links = [
 const pages = ["Explorer", "Library", "Tracking", "Activity"];
 const icons = [Compass, Bookmark, Radio, History];
 type State = {
+  feeds: Source[];
   items: Item[];
   role: string;
   email: string;
@@ -310,39 +312,49 @@ export function CreativeSpy({ codes }: { codes: string[] }) {
             )}
           </>
         ) : page === 2 ? (
-          <section className="spy-panel">
-            <p>
-              Telegram {db.telegram ? "đã cấu hình" : "chưa cấu hình"} · Tổng
-              hợp mỗi 6 giờ cho creative mới nhập có tên advertiser khớp. Không
-              tự quét nền tảng.
-            </p>
-            {edit && (
-              <form
-                className="my-5 flex gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  api("watch", new FormData(e.currentTarget).get("name"));
-                  e.currentTarget.reset();
-                }}
-              >
-                <input name="name" required placeholder="Tên advertiser" />
-                <Button>Theo dõi</Button>
-              </form>
-            )}
-            {db.watches.map((w) => (
-              <div
-                key={w}
-                className="flex items-center justify-between py-2 border-t"
-              >
-                {w} ·{" "}
-                {items.filter((a) => a.advertiser.toLowerCase() === w).length}{" "}
-                creative{" "}
-                {edit && (
-                  <button onClick={() => api("unwatch", w)}>Bỏ theo dõi</button>
-                )}
-              </div>
-            ))}
-          </section>
+          <>
+            {" "}
+            <Sources
+              rows={db.feeds}
+              busy={busy}
+              admin={db.role === "admin"}
+              submit={(data) => api("source", data)}
+            />
+            <section className="spy-panel">
+              <p>
+                Telegram {db.telegram ? "đã cấu hình" : "chưa cấu hình"} · Tổng
+                hợp mỗi 6 giờ cho creative mới nhập có tên advertiser khớp.
+              </p>
+              {edit && (
+                <form
+                  className="my-5 flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    api("watch", new FormData(e.currentTarget).get("name"));
+                    e.currentTarget.reset();
+                  }}
+                >
+                  <input name="name" required placeholder="Tên advertiser" />
+                  <Button>Theo dõi</Button>
+                </form>
+              )}
+              {db.watches.map((w) => (
+                <div
+                  key={w}
+                  className="flex items-center justify-between py-2 border-t"
+                >
+                  {w} ·{" "}
+                  {items.filter((a) => a.advertiser.toLowerCase() === w).length}{" "}
+                  creative{" "}
+                  {edit && (
+                    <button onClick={() => api("unwatch", w)}>
+                      Bỏ theo dõi
+                    </button>
+                  )}
+                </div>
+              ))}
+            </section>
+          </>
         ) : (
           db.logs.map((l, i) => (
             <div className="spy-panel" key={i}>
