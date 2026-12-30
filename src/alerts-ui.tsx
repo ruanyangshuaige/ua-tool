@@ -17,8 +17,21 @@ const descriptions:Record<RuleKey,string>={
  highCpi:'CPI campaigns · last mature day, actual CPI vs current target.',
  noRevenue:'ROAS campaigns · spend today but Google Ads conversion value is zero.',
  drop:'Last mature day vs previous 7 days · installs (CPI) or primary conversions (ROAS).',
- scale:'ROAS campaigns · sustained ROAS above target and spend near current daily budget. Suggestion only.'
+ scale:'ROAS campaigns · sustained ROAS above target and spend near current daily budget. Suggestion only.',
+ noResults:'Last complete day · spend with zero installs (CPI) or primary conversions (ROAS).',
+ lowRoas:'Last complete day · conversion value / cost below the current ROAS target by the selected percentage.',
+ underPacing:'Consecutive complete days below the selected share of current daily budget. Requires earlier spend and a dedicated budget.'
 }
+const profiles: {label:string;rules:RuleKey[]}[]=[
+ {label:'CPI acquisition',rules:['noResults','highCpi','drop','underPacing']},
+ {label:'ROAS / IAA',rules:['noRevenue','lowRoas','spike','drop','underPacing','scale']},
+ {label:'Spend protection',rules:['noResults','noRevenue','lowRoas','spike']},
+]
+const ruleGroups: {label:string;rules:RuleKey[]}[]=[
+ {label:'Spend & tracking',rules:['noResults','noRevenue','spike']},
+ {label:'Campaign performance',rules:['highCpi','lowRoas','drop']},
+ {label:'Budget & scaling',rules:['underPacing','scale']},
+]
 const Field=({label,children}:{label:string;children:ReactNode})=><label className="field"><span>{label}</span>{children}</label>
 export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  const [status,setStatus]=useState<AlertStatus|null>(null),[settings,setSettings]=useState(alertDefaults),[busy,setBusy]=useState('load'),[error,setError]=useState(''),[note,setNote]=useState(''),[consent,setConsent]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[chats,setChats]=useState<{id:string;title:string}[]>([])
@@ -47,18 +60,33 @@ export function AlertsPage({customerId,state}:{customerId:string;state:State}){
  </section>
  {status.isAdmin&&<section className="panel"><div className="section-top"><div><h2>Telegram setup</h2><p>One shared, authorized team group. Tokens stay in Cloudflare secrets.</p></div><div className="actions"><Button variant="outline" disabled={!!busy||!status.tokenConfigured} loading={busy==='discover'} loadingText="Discovering…" onClick={()=>void run('discover',async()=>{const r=await request<{chats:{id:string;title:string}[]}>('discover',{});setChats(r.chats);if(!r.chats.length)setNote('No group found. Send a bot command in the group, then retry.')})}>Find group IDs</Button><Button variant="outline" disabled={!!busy||!status.configured} loading={busy==='test'} onClick={()=>void run('test',async()=>{const r=await request<{status:string;error:string}>('test',{});if(r.status!=='SENT')throw new Error(r.error);setNote('Telegram test sent.')})}><Send size={15}/> Test Telegram</Button></div></div>{chats.map(c=><p key={c.id}><strong>{c.title}</strong> · <code>{c.id}</code></p>)}</section>}
  {!other&&<section className="panel">
- <div className="section-top"><div><h2>Alert rules</h2><p>Set thresholds once. All amounts use {status.currency}. Preview before enabling.</p></div><label className="alerts-toggle"><input type="checkbox" checked={settings.enabled} disabled={disabled} onChange={e=>change('enabled',e.target.checked)}/> Enable monitoring</label></div>
- <fieldset disabled={disabled} className="alerts-fieldset"><div className="form-grid alerts-config">
+ <div className="section-top"><div><h2>Alert rules</h2><p>Choose the rules that fit your campaigns. Spend thresholds use {status.currency}.</p></div><label className="alerts-toggle"><input type="checkbox" checked={settings.enabled} disabled={disabled} onChange={e=>change('enabled',e.target.checked)}/> Enable monitoring</label></div>
+ <fieldset disabled={disabled} className="alerts-fieldset">
+ <div className="alert-profiles">
+  <strong>Rule presets</strong>
+  <div className="actions">{profiles.map(profile=><Button key={profile.label} variant="outline" type="button" onClick={()=>{
+   setSettings(current=>{
+    const next={...current}
+    for (const key of RULES) Object.assign(next,{[key]:{...current[key],enabled:profile.rules.includes(key)}})
+    return next
+   })
+   setPreview(null)
+   setNote(profile.label+' rules selected. Review thresholds and save.')
+  }}>{profile.label}</Button>)}</div>
+  <small>Presets select rules and keep your thresholds, app scope and schedule.</small>
+ </div><div className="form-grid alerts-config">
  <Field label="App scope"><select value={settings.app} onChange={e=>change('app',e.target.value)}><option value="">All Android apps</option>{Array.from(new Map(state.apps.map(a=>[a.packageName,a])).values()).map(a=><option key={a.packageName} value={a.packageName}>{a.code} · {a.name} · {a.packageName}</option>)}{settings.app&&!state.apps.some(a=>a.packageName===settings.app)&&<option value={settings.app}>{settings.app}</option>}</select></Field>
  <Field label="Check interval (target)">{selectNumber('interval',[15,30,60],'min')}</Field>
  <Field label="Cooldown per campaign / rule">{selectNumber('cooldown',[60,120,240,480,720,1440],'min')}</Field>
  <Field label="Reporting lag buffer">{selectNumber('lagHours',[2,3,4,5,6,8,12],'hours')}</Field></div>
- <div className="alerts-rules">{RULES.map(k=><div className="alert-rule" key={k}><div className="section-top"><strong>{RULE_LABEL[k]}</strong><label className="alerts-toggle"><input type="checkbox" checked={settings[k].enabled} onChange={e=>toggle(k,e.target.checked)}/> On</label></div><p>{descriptions[k]}</p><div className="form-grid" style={{opacity:settings[k].enabled?1:.5}}>{field(k,'minSpend','Min. spend ('+status.currency+')',.01,1e7,.01)}
+ {ruleGroups.map(group=><section className="alert-rule-group" key={group.label}><h3>{group.label}</h3><div className="alerts-rules">{group.rules.map(k=><div className="alert-rule" key={k}><div className="section-top"><strong>{RULE_LABEL[k]}</strong><label className="alerts-toggle"><input type="checkbox" checked={settings[k].enabled} onChange={e=>toggle(k,e.target.checked)}/> On</label></div><p>{descriptions[k]}</p><div className="form-grid" style={{opacity:settings[k].enabled?1:.5}}>{k!=='underPacing'&&field(k,'minSpend','Min. spend ('+status.currency+')',.01,1e7,.01)}
+ {k==='lowRoas'&&field(k,'belowTarget','Below current target by (%)',1,100)}
+ {k==='underPacing'&&<>{field(k,'maxBudgetUsed','Daily spend below (% of budget)',1,99)}{field(k,'days','Consecutive days',2,7)}</>}
  {k==='spike'&&<>{field(k,'multiplier','Spend multiple vs yesterday',1.1,100,.1)}{field(k,'maxRoas','ROAS below (%)',0,100000)}</>}
  {k==='highCpi'&&<>{field(k,'aboveTarget','CPI above target (%)',1,1000)}{field(k,'minInstalls','Minimum installs',1,1e7)}</>}
  {k==='drop'&&<>{field(k,'dropPercent','Volume drop (%)',1,100)}{field(k,'minBaseline','Min. average daily volume',1,1e7)}</>}
  {k==='scale'&&<>{field(k,'aboveTarget','ROAS above target (%)',0,1000)}{field(k,'minBudgetUsed','Daily spend / current budget (%)',1,200)}{field(k,'days','Consecutive days',2,7)}</>}
- </div></div>)}</div><label className="alerts-toggle"><input type="checkbox" checked={settings.recovery} onChange={e=>change('recovery',e.target.checked)}/> Send one recovery notification when the next valid observation returns to normal</label>
+ </div></div>)}</div></section>)}<label className="alerts-toggle"><input type="checkbox" checked={settings.recovery} onChange={e=>change('recovery',e.target.checked)}/> Send one recovery notification when the next valid observation returns to normal</label>
  {settings.enabled&&<label className="notice warning alerts-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I confirm every member of the configured Telegram group is authorized to view metrics for this account.</label>}
  </fieldset>
  <div className="actions alerts-actions"><Button variant="outline" disabled={!!busy||!valid} loading={busy==='preview'} loadingText="Reading Google Ads…" onClick={()=>void run('preview',async()=>setPreview(await request<Preview>('preview',{customerId,settings})))}><RefreshCw size={15}/> Preview now</Button><Button disabled={!!busy||!valid||settings.enabled&&(!status.configured||!consent||!RULES.some(k=>settings[k].enabled))} loading={busy==='save'} loadingText="Saving…" onClick={save}>Save settings</Button></div>

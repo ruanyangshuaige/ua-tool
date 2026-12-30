@@ -3,7 +3,7 @@ import {RuleError} from '../src/sync-model'
 import {digest} from './publish-plan'
 import type {User} from '../src/model'
 import type {Account} from '../src/ads-types'
-import {alertDefaults,cleanSettings,validSettings,evaluateAlerts,notificationCandidates,RULE_LABEL,type AlertSettings,type AlertEvent,type AlertStatus,type Incident,type Candidate,type Evaluation} from '../src/alerts-model'
+import {RULES,addAlertDefaults,alertDefaults,cleanSettings,validSettings,evaluateAlerts,notificationCandidates,RULE_LABEL,type AlertSettings,type AlertEvent,type AlertStatus,type Incident,type Candidate,type Evaluation} from '../src/alerts-model'
 
 export interface AlertsEnv extends AdsEnv{ALERTS_ENABLED?:string;TELEGRAM_BOT_TOKEN?:string;TELEGRAM_CHAT_ID?:string}
 type Sub={customer_id:string;user_id:string;email:string;subject:string;settings:string;revision:number;enabled:number;destination_hash:string;next_due:number;lease_until:number;run_token:string;last_run:number|null;last_status:string;last_error:string}
@@ -65,16 +65,18 @@ export async function alertStatus(e:AlertsEnv,u:User,id:string):Promise<AlertSta
  const [v,row]=await Promise.all([verify(e,u,id),getSub(e,id)]),owned=!!row&&row.user_id===u.id&&row.email===u.email&&row.subject===v.subject
  const team=await verifiedTeam(e,u,v.account,v.client)
  const events=owned?(await e.DB.prepare('SELECT id,created_at,status,count,summary,error FROM alert_events WHERE customer_id=? AND user_id=? AND email=? ORDER BY created_at DESC LIMIT 30').bind(id,u.id,u.email).all<EventRow>()).results.map(toEvent):[]
- return {configured:botConfigured(e),tokenConfigured:tokenConfigured(e),scheduledEnabled:e.ALERTS_ENABLED==='true',destinationChanged:!!row&&row.destination_hash!==await destination(e),owner:row?.email||null,verifiedEmails:team.emails,teamPartial:team.partial,owned,settings:owned?JSON.parse(row!.settings):alertDefaults(),revision:owned?row!.revision:0,currency:v.account.currency,timeZone:v.account.timeZone,nextDue:owned&&row!.enabled?row!.next_due:null,lastRun:owned?row!.last_run:null,lastStatus:owned?(row!.last_status==='RUNNING'&&row!.lease_until<Date.now()?'INTERRUPTED':row!.last_status):'',lastError:owned?row!.last_error:'',events,isAdmin:u.role==='Admin'}
+ const stored=owned?addAlertDefaults(JSON.parse(row!.settings)):alertDefaults()
+ if(!validSettings(stored))throw new RuleError('Saved monitoring settings are invalid.',409)
+ return {configured:botConfigured(e),tokenConfigured:tokenConfigured(e),scheduledEnabled:e.ALERTS_ENABLED==='true',destinationChanged:!!row&&row.destination_hash!==await destination(e),owner:row?.email||null,verifiedEmails:team.emails,teamPartial:team.partial,owned,settings:stored,revision:owned?row!.revision:0,currency:v.account.currency,timeZone:v.account.timeZone,nextDue:owned&&row!.enabled?row!.next_due:null,lastRun:owned?row!.last_run:null,lastStatus:owned?(row!.last_status==='RUNNING'&&row!.lease_until<Date.now()?'INTERRUPTED':row!.last_status):'',lastError:owned?row!.last_error:'',events,isAdmin:u.role==='Admin'}
 }
 export async function saveAlertSettings(e:AlertsEnv,u:User,body:any,audit:Audit){
- const id=checkId(body?.customerId),s=body?.settings
+ const id=checkId(body?.customerId),s=addAlertDefaults(body?.settings)
  if(!validSettings(s)||!Number.isInteger(body.revision)||body.revision<0)throw new RuleError('Invalid alert settings. Check numeric limits.')
  const v=await verify(e,u,id),row=await getSub(e,id),settings=cleanSettings(s),now=Date.now(),dest=await destination(e)
  if(row&&(row.user_id!==u.id||row.email!==u.email||row.subject!==v.subject))throw new RuleError('Another UA owns the monitoring subscription for this account',409)
  if((row?.revision||0)!==body.revision)throw new RuleError('Settings changed in another tab. Refresh and try again.',409)
  if(settings.enabled&&(!botConfigured(e)||body.consent!==true))throw new RuleError('Configure Telegram and confirm that the destination group is authorized for this account.')
- if(settings.enabled&&!Object.keys(RULE_LABEL).some(k=>settings[k as keyof Pick<AlertSettings,'spike'|'highCpi'|'noRevenue'|'drop'|'scale'>].enabled))throw new RuleError('Enable at least one rule.')
+ if(settings.enabled&&!RULES.some(k=>settings[k].enabled))throw new RuleError('Enable at least one rule.')
  if(settings.enabled&&settings.app){const catalog=await v.client.manageCampaigns(v.account,undefined,{app:settings.app});if(!catalog.campaigns.some(c=>c.app===settings.app&&c.status==='ENABLED'))throw new RuleError('App has no verified enabled Android App campaign.')}
  const actor=await linked(e,u.id,u.email);if(!actor||actor.subject!==v.subject)throw new RuleError('Access revoked',403)
  const update=row?
@@ -101,8 +103,9 @@ export async function releaseAlerts(e:AlertsEnv,u:User,body:any,audit:Audit){
 }
 export async function previewAlerts(e:AlertsEnv,u:User,body:any){
  const id=checkId(body?.customerId)
- if(!validSettings(body?.settings))throw new RuleError('Invalid alert settings')
- const v=await verify(e,u,id),settings=cleanSettings(body.settings),data=await v.client.alertMetrics(v.account,settings,Date.now())
+ const incoming=addAlertDefaults(body?.settings)
+ if(!validSettings(incoming))throw new RuleError('Invalid alert settings')
+ const v=await verify(e,u,id),settings=cleanSettings(incoming),data=await v.client.alertMetrics(v.account,settings,Date.now())
  return {matches:evaluateAlerts(data,settings).filter(x=>x.bad).slice(0,30),warnings:data.warnings,campaignCount:data.campaigns.length,day:data.day,today:data.today,cutoff:data.cutoff,currency:data.currency,timeZone:data.timeZone}
 }
 const until=(e:AlertsEnv,key:string,now:number,ms:number)=>e.DB.prepare('INSERT INTO alert_scheduler_guard(id,until_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET until_at=excluded.until_at WHERE alert_scheduler_guard.until_at<=?').bind(key,now+ms,now).run()
@@ -130,7 +133,7 @@ export async function telegramAdmin(e:AlertsEnv,u:User,kind:string,audit:Audit){
  if(kind==='test'){
   if(!botConfigured(e))throw new RuleError('Configure both Telegram secrets first.')
   if(!(await until(e,'telegram-test',now,300000)).meta.changes)throw new RuleError('Wait five minutes between test messages.',429)
-  const r=await telegram(e,'sendMessage',{chat_id:e.TELEGRAM_CHAT_ID,text:'✅ UA Tool V1.8 — Telegram connection test. No Google Ads data or changes.',link_preview_options:{is_disabled:true}})
+  const r=await telegram(e,'sendMessage',{chat_id:e.TELEGRAM_CHAT_ID,text:'✅ UA Auto V1.8 — Telegram connection test. No Google Ads data or changes.',link_preview_options:{is_disabled:true}})
   await audit('Telegram connection test','Monitoring',null,{status:r.status}).run()
   return {status:r.status,error:r.error}
  }
@@ -139,7 +142,7 @@ export async function telegramAdmin(e:AlertsEnv,u:User,kind:string,audit:Audit){
 const safeText=(v:string,max:number)=>v.replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,max)
 function buildMessage(account:{name:string;id:string;timeZone:string;currency:string},owner:User,team:{emails:string[];partial:boolean},candidates:Candidate[],remaining:number){
  const icon=(x:Candidate)=>x.kind==='RECOVERY'?'✅':x.evaluation.severity==='critical'?'🚨':x.evaluation.severity==='opportunity'?'📈':'⚠️'
- const head='UA Tool · Monitoring\n'+safeText(account.name,100)+' · '+account.id+' · '+account.timeZone+' / '+account.currency+'\n👥 UA WITH VERIFIED ADS ACCESS ('+team.emails.length+'):'+'\n'+team.emails.map(email=>'• '+safeText(email,254)).join('\n')+(team.partial?'\nSome team access could not be verified.':'')+'\nMonitoring coordinator: '+safeText(owner.email,254)
+ const head='UA Auto · Monitoring\n'+safeText(account.name,100)+' · '+account.id+' · '+account.timeZone+' / '+account.currency+'\n👥 UA WITH VERIFIED ADS ACCESS ('+team.emails.length+'):'+'\n'+team.emails.map(email=>'• '+safeText(email,254)).join('\n')+(team.partial?'\nSome team access could not be verified.':'')+'\nMonitoring coordinator: '+safeText(owner.email,254)
  const blocks=candidates.map(x=>{const e=x.evaluation;return icon(x)+' '+(x.kind==='RECOVERY'?'Resolved: ':'')+RULE_LABEL[e.rule]+'\n'+safeText(e.name,115)+' (#'+e.campaignId+')\n'+e.window+' · '+safeText(e.reason,260)})
  return [head,...blocks,'Google Ads metrics may be delayed; review before acting. No automatic edits.'+(remaining?' '+remaining+' additional item(s) deferred.':'')].join('\n\n')
 }
@@ -159,7 +162,7 @@ export async function runScheduledAlerts(e:AlertsEnv,now=Date.now()){
  if(!(await until(e,'cron',now,110000)).meta.changes)return {status:'BUSY'}
  const sub=await e.DB.prepare('SELECT * FROM alert_subscriptions WHERE enabled=1 AND next_due<=? AND lease_until<=? ORDER BY next_due,customer_id LIMIT 1').bind(now,now).first<Sub>()
  if(!sub)return {status:'NO_DUE'}
- let s:AlertSettings;try{s=JSON.parse(sub.settings)}catch{return {status:'INVALID'}}
+ let s:unknown;try{s=addAlertDefaults(JSON.parse(sub.settings))}catch{return {status:'INVALID'}}
  if(!validSettings(s))return {status:'INVALID'}
  const runToken=crypto.randomUUID(),lease=now+240000
  const claim=await e.DB.prepare("UPDATE alert_subscriptions SET run_token=?,lease_until=?,next_due=?,last_status='RUNNING',last_error='' WHERE customer_id=? AND enabled=1 AND revision=? AND next_due<=? AND lease_until<=?").bind(runToken,lease,now+s.interval*60000,sub.customer_id,sub.revision,now,now).run()

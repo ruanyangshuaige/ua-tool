@@ -201,13 +201,13 @@ export class AdsReader{
   const ids=new Set(campaigns.map(c=>c.id)),where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status = ENABLED AND campaign.id IN ("+campaigns.map(c=>c.id).join(',')+")"
   const metric=(v:any)=>{const n=Number(v??0);if(!Number.isFinite(n)||n<0)throw Error('Invalid metric');return n}
   const read=(r:any):DailyMetric=>({cost:metric(r.metrics?.costMicros)/1e6,value:metric(r.metrics?.conversionsValue),conversions:metric(r.metrics?.conversions),installs:null})
-  if(s.highCpi.enabled||s.drop.enabled||s.scale.enabled){
+  if(s.highCpi.enabled||s.drop.enabled||s.scale.enabled||s.noResults.enabled||s.lowRoas.enabled||s.underPacing.enabled){
    try{
     const q=await this.search(a.id,"SELECT campaign.id, segments.date, metrics.cost_micros, metrics.conversions_value, metrics.conversions FROM campaign"+where+" AND segments.date BETWEEN '"+w.start+"' AND '"+w.day+"' LIMIT 801",a.via,1)
     if(q.truncated||q.rows.length>800)throw Error('Partial daily data')
     for(const r of q.rows){const id=String(r.campaign?.id),date=r.segments?.date;if(!ids.has(id)||typeof date!=='string'||date<w.start||date>w.day)throw Error('Unexpected daily report');const days=daily[id]||=(Object.create(null));if(days[date])throw Error('Duplicate daily metric');days[date]=read(r)}
    }catch{for(const id of Object.keys(daily))delete daily[id];warnings.push('Daily metrics unavailable/partial: daily rules skipped.')}
-   if((s.highCpi.enabled||s.drop.enabled)&&campaigns.some(c=>c.strategy==='CPI')&&Object.keys(daily).length){
+   if((s.highCpi.enabled||s.drop.enabled||s.noResults.enabled)&&campaigns.some(c=>c.strategy==='CPI')&&Object.keys(daily).length){
     try{
      const r=await this.search(a.id,"SELECT campaign.id, segments.date, metrics.biddable_app_install_conversions FROM campaign"+where+" AND segments.date BETWEEN '"+w.start+"' AND '"+w.day+"' LIMIT 801",a.via,1)
      if(r.truncated||r.rows.length>800)throw Error('Partial installs')

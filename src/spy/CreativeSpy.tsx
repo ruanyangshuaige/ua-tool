@@ -73,7 +73,7 @@ export function CreativeSpy({ codes }: { codes: string[] }) {
       const r = await fetch("/api/spy");
       if (!r.ok)
         throw Error(
-          "Không tải được Creative Spy. Kiểm tra đăng nhập UA Tool và migration 0008_spy.sql.",
+          "Không tải được Creative Spy. Kiểm tra đăng nhập UA Auto và migration 0008_spy.sql.",
         );
       set(await r.json());
     } catch (e) {
