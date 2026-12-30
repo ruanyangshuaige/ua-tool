@@ -67,8 +67,8 @@ const guides: Record<string, [string, string][]> = {
   ],
   "alerts": [
     [
-      "Chọn preset và bật rule",
-      "CPI acquisition dành cho luồng lấy lượt cài, ROAS / IAA dành cho luồng tối ưu giá trị, Spend protection tập trung vào chi phí không ra kết quả. Sau khi chọn, chỉnh ngưỡng theo quy mô tài khoản."
+      "Bốn quy tắc cảnh báo",
+      "Bật các quy tắc theo dõi vượt ngân sách CPI, vượt ngân sách kèm ROAS dưới target, đã chi X nhưng chưa có install và ROAS từ 120% để cân nhắc tăng ngân sách gấp đôi."
     ],
     [
       "Phạm vi và lịch",

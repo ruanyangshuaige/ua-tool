@@ -1,41 +1,66 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {addAlertDefaults,alertDefaults,validSettings,evaluateAlerts,reportWindows,notificationCandidates,type AlertDataset} from '../src/alerts-model.ts'
-const s=alertDefaults()
-const day='2026-12-27',today='2026-12-28'
-function dataset():AlertDataset{
- const daily:AlertDataset['daily']={'1':{},'2':{}}
- for(let i=0;i<8;i++){const d=new Date('2026-12-27T00:00:00Z');d.setUTCDate(d.getUTCDate()-i);const k=d.toISOString().slice(0,10);daily['1'][k]={cost:100,value:0,conversions:100,installs:i?120:25};daily['2'][k]={cost:100,value:110,conversions:100,installs:null}}
- return {currency:'USD',timeZone:'Asia/Bangkok',today,day,cutoff:11,warnings:[],campaigns:[{id:'1',name:'CPI',app:'com.test.app',strategy:'CPI',bid:1,budget:100,budgetShared:false,budgetPeriod:'DAILY'},{id:'2',name:'ROAS',app:'com.test.app',strategy:'ROAS',bid:70,budget:100,budgetShared:false,budgetPeriod:'DAILY'}],daily,hourly:{'1':{current:{cost:100,value:0,conversions:0,installs:null},baseline:{cost:20,value:0,conversions:0,installs:null}},'2':{current:{cost:100,value:0,conversions:0,installs:null},baseline:{cost:20,value:10,conversions:0,installs:null}}}}
-}
-test('existing alert rules remain enabled and value rules exclude CPI',()=>{const x=evaluateAlerts(dataset(),s).filter(e=>e.bad);assert.deepEqual(x.map(e=>e.rule).sort(),['drop','highCpi','noRevenue','scale','spike']);assert(x.filter(e=>e.rule==='spike'||e.rule==='noRevenue').every(e=>e.campaignId==='2'))})
-test('missing data and shared budget suppress affected rules',()=>{const d=dataset();delete d.daily['1']['2026-12-24'];d.campaigns[1].budgetShared=true;d.daily['1'][day].installs=null;assert.deepEqual(evaluateAlerts(d,s).filter(e=>e.bad).map(e=>e.rule).sort(),['noRevenue','spike'])})
-test('settings validation, timezone and lag',()=>{assert(validSettings(s));assert(!validSettings({...s,interval:1}));assert(!validSettings({...s,spike:{...s.spike,minSpend:-1}}));assert.deepEqual(reportWindows(Date.parse('2026-12-28T07:00:00Z'),'Asia/Bangkok',3),{today,day,previous:day,start:'2026-12-20',cutoff:11});assert.equal(reportWindows(Date.parse('2026-12-27T18:00:00Z'),'Asia/Bangkok',3).day,'2026-12-26')})
-test('deduplicate, cooldown, recovery and critical priority',()=>{const d=dataset(),e=evaluateAlerts(d,s).filter(x=>x.bad),t=Date.now();const first=notificationCandidates(e,[],s,t);assert.equal(first.candidates.length,5);assert.equal(first.candidates[0].evaluation.severity,'critical');const old=first.candidates.map(x=>x.incident);assert.equal(notificationCandidates(e,old,s,t+86400000).candidates.length,0);const next=e.find(x=>x.rule==='spike')!;const a={...next,window:today+' H12'};assert.equal(notificationCandidates([a],old,s,t+60000).candidates.length,0);assert.equal(notificationCandidates([a],old,s,t+s.cooldown*60000).candidates.length,1);assert.equal(notificationCandidates([{...a,bad:false}],old,s,t+60000).candidates[0].kind,'RECOVERY')})
+import {RULES,addAlertDefaults,alertDefaults,validSettings,evaluateAlerts,reportWindows,notificationCandidates,type AlertDataset} from '../src/alerts-model.ts'
 
-test('legacy subscriptions retain settings with new rules disabled',()=>{
- const {noResults,lowRoas,underPacing,...legacy}=alertDefaults()
- const upgraded=addAlertDefaults({...legacy,enabled:true})
- assert(validSettings(upgraded))
- assert.equal(upgraded.enabled,true)
- assert(!upgraded.noResults.enabled&&!upgraded.lowRoas.enabled&&!upgraded.underPacing.enabled)
- assert(!validSettings(addAlertDefaults({...legacy,lowRoas:null})))
+const settings=alertDefaults()
+const day='2026-12-27'
+function dataset():AlertDataset{
+ return {currency:'USD',timeZone:'Asia/Bangkok',day,warnings:[],campaigns:[
+  {id:'1',name:'CPI',app:'com.test.app',strategy:'CPI',bid:1,budget:100,budgetShared:false,budgetPeriod:'DAILY'},
+  {id:'2',name:'ROAS',app:'com.test.app',strategy:'ROAS',bid:70,budget:100,budgetShared:false,budgetPeriod:'DAILY'},
+  {id:'3',name:'Scale',app:'com.test.app',strategy:'ROAS',bid:80,budget:50,budgetShared:false,budgetPeriod:'DAILY'},
+ ],daily:{
+  '1':{cost:101,value:0,installs:10},
+  '2':{cost:110,value:55,installs:0},
+  '3':{cost:20,value:24,installs:5},
+ }}
+}
+const matches=(data:AlertDataset)=>evaluateAlerts(data,settings).filter(e=>e.bad)
+test('four operational rules, including zero installs on ROAS and scale at exactly 120%',()=>{
+ const active=matches(dataset())
+ assert.deepEqual(active.map(e=>e.rule).sort(),[...RULES].sort())
+ assert.equal(active.find(e=>e.rule==='zeroInstalls')?.campaignId,'2')
+ assert.match(active.find(e=>e.rule==='doubleBudget')!.reason,/50 USD lên 100 USD/)
 })
-test('operational alerts use reported results, current ROAS target and complete budget days',()=>{
- const cfg=alertDefaults()
- cfg.noResults.enabled=cfg.lowRoas.enabled=cfg.underPacing.enabled=true
- const data=dataset()
- data.daily['1'][day].installs=0
- data.daily['2'][day].value=40
- data.daily['2'][day].cost=20
- data.daily['2']['2026-12-26'].cost=10
- assert(evaluateAlerts(data,cfg).some(e=>e.rule==='noResults'&&e.campaignId==='1'&&e.bad))
- assert(evaluateAlerts(data,cfg).some(e=>e.rule==='underPacing'&&e.campaignId==='2'&&e.bad))
- data.daily['2'][day].cost=100
- assert(evaluateAlerts(data,cfg).some(e=>e.rule==='lowRoas'&&e.bad))
- data.daily['1'][day].installs=null
- delete data.daily['2']['2026-12-26']
- const alerts=evaluateAlerts(data,cfg)
- assert(!alerts.some(e=>e.rule==='noResults'&&e.campaignId==='1'))
- assert(!alerts.some(e=>e.rule==='underPacing'&&e.campaignId==='2'))
+test('equal budget, ROAS at target, missing installs and below 120% do not fire',()=>{
+ const d=dataset()
+ d.daily['1'].cost=100
+ d.daily['2']={cost:110,value:77,installs:null}
+ d.daily['3'].value=23.99
+ assert.deepEqual(matches(d),[])
+ d.daily['2']={cost:20,value:0,installs:0}
+ assert.deepEqual(matches(d).map(e=>e.rule),['zeroInstalls'])
+})
+test('missing ROAS target and shared budget suppress only rules that need them',()=>{
+ const d=dataset()
+ d.campaigns[0].budgetShared=true
+ d.campaigns[1].bid=null
+ d.campaigns[2].budgetShared=true
+ assert.deepEqual(matches(d).map(e=>e.rule),['zeroInstalls'])
+})
+test('legacy subscriptions require an explicit save, keeping scope and schedule',()=>{
+ const old={enabled:true,app:'com.test.app',interval:60,cooldown:240,lagHours:3,noResults:{minSpend:35}}
+ const next=addAlertDefaults(old)
+ assert(validSettings(next))
+ assert.equal(next.enabled,false)
+ assert.equal(next.app,old.app)
+ assert.equal(next.interval,60)
+ assert.equal(next.zeroInstalls.minSpend,35)
+ assert(!validSettings({...next,zeroInstalls:{enabled:true,minSpend:-1}}))
+})
+test('reporting delay selects the last closed reporting day in the account time zone',()=>{
+ assert.deepEqual(reportWindows(Date.parse('2026-12-28T07:00:00Z'),'Asia/Bangkok',3),{day})
+ assert.equal(reportWindows(Date.parse('2026-12-27T18:00:00Z'),'Asia/Bangkok',3).day,'2026-12-26')
+})
+test('duplicate windows and cooldown suppress repeated messages',()=>{
+ const active=matches(dataset()),now=Date.now()
+ const first=notificationCandidates(active,[],settings,now)
+ assert.equal(first.candidates.length,4)
+ assert.equal(first.candidates[0].evaluation.severity,'critical')
+ const old=first.candidates.map(x=>x.incident)
+ assert.equal(notificationCandidates(active,old,settings,now+86400000).candidates.length,0)
+ const next={...active[0],window:'2026-12-28'}
+ assert.equal(notificationCandidates([next],old,settings,now+60000).candidates.length,0)
+ assert.equal(notificationCandidates([next],old,settings,now+settings.cooldown*60000).candidates.length,1)
+ assert.equal(notificationCandidates([{...next,bad:false}],old,settings,now+60000).candidates.length,0)
 })

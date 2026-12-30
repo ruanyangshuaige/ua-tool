@@ -1,4 +1,4 @@
-import {reportWindows,type AlertDataset,type DailyMetric,type AlertSettings} from '../src/alerts-model.ts'
+import {reportWindows,type AlertDataset,type AlertSettings} from '../src/alerts-model.ts'
 import type {ManagedCampaign,ReportRange} from '../src/manage-model.ts'
 import type {EditOperation} from './manage-plan.ts'
 import type {Operation,OperationLabel} from './publish-plan.ts'
@@ -195,37 +195,38 @@ export class AdsReader{
   const w=reportWindows(now,a.timeZone,s.lagHours),config=await this.manageCampaigns(a,undefined,{app:s.app})
   const campaigns=config.campaigns.filter(c=>c.status==='ENABLED'&&(!s.app||c.app===s.app))
   if(config.warnings.length||campaigns.length>100)throw new RuleError('Monitoring limit: choose an app with at most 100 enabled campaigns',409)
-  const daily:AlertDataset['daily']=Object.create(null),hourly:AlertDataset['hourly']=Object.create(null),warnings:string[]=[]
-  const data:AlertDataset={campaigns,currency:a.currency,timeZone:a.timeZone,today:w.today,day:w.day,cutoff:w.cutoff,daily,hourly,warnings}
+  const daily:AlertDataset['daily']=Object.create(null),warnings:string[]=[]
+  const data:AlertDataset={campaigns,currency:a.currency,timeZone:a.timeZone,day:w.day,daily,warnings}
   if(!campaigns.length)return data
-  const ids=new Set(campaigns.map(c=>c.id)),where=" WHERE campaign.advertising_channel_sub_type = APP_CAMPAIGN AND campaign.app_campaign_setting.app_store = GOOGLE_APP_STORE AND campaign.status = ENABLED AND campaign.id IN ("+campaigns.map(c=>c.id).join(',')+")"
-  const metric=(v:any)=>{const n=Number(v??0);if(!Number.isFinite(n)||n<0)throw Error('Invalid metric');return n}
-  const read=(r:any):DailyMetric=>({cost:metric(r.metrics?.costMicros)/1e6,value:metric(r.metrics?.conversionsValue),conversions:metric(r.metrics?.conversions),installs:null})
-  if(s.highCpi.enabled||s.drop.enabled||s.scale.enabled||s.noResults.enabled||s.lowRoas.enabled||s.underPacing.enabled){
-   try{
-    const q=await this.search(a.id,"SELECT campaign.id, segments.date, metrics.cost_micros, metrics.conversions_value, metrics.conversions FROM campaign"+where+" AND segments.date BETWEEN '"+w.start+"' AND '"+w.day+"' LIMIT 801",a.via,1)
-    if(q.truncated||q.rows.length>800)throw Error('Partial daily data')
-    for(const r of q.rows){const id=String(r.campaign?.id),date=r.segments?.date;if(!ids.has(id)||typeof date!=='string'||date<w.start||date>w.day)throw Error('Unexpected daily report');const days=daily[id]||=(Object.create(null));if(days[date])throw Error('Duplicate daily metric');days[date]=read(r)}
-   }catch{for(const id of Object.keys(daily))delete daily[id];warnings.push('Daily metrics unavailable/partial: daily rules skipped.')}
-   if((s.highCpi.enabled||s.drop.enabled||s.noResults.enabled)&&campaigns.some(c=>c.strategy==='CPI')&&Object.keys(daily).length){
-    try{
-     const r=await this.search(a.id,"SELECT campaign.id, segments.date, metrics.biddable_app_install_conversions FROM campaign"+where+" AND segments.date BETWEEN '"+w.start+"' AND '"+w.day+"' LIMIT 801",a.via,1)
-     if(r.truncated||r.rows.length>800)throw Error('Partial installs')
-     const counts=new Map<string,number>()
-     for(const row of r.rows){const id=String(row.campaign?.id),date=row.segments?.date,k=id+'|'+date;if(!ids.has(id)||typeof date!=='string'||date<w.start||date>w.day||counts.has(k))throw Error('Unexpected install report');counts.set(k,metric(row.metrics?.biddableAppInstallConversions))}
-     for(const [id,days] of Object.entries(daily))for(const [date,m] of Object.entries(days))m.installs=counts.get(id+'|'+date)??0
-    }catch{warnings.push('Install metrics unavailable/partial: CPI and install volume rules skipped.')}
+  const ids=new Set(campaigns.map(c=>c.id))
+  const where=" WHERE campaign.status = ENABLED AND campaign.id IN ("+campaigns.map(c=>c.id).join(',')+") AND segments.date = '"+w.day+"'"
+  const metric=(v:unknown)=>{const n=Number(v??0);if(!Number.isFinite(n)||n<0)throw Error('Invalid metric');return n}
+  try{
+   const q=await this.search(a.id,"SELECT campaign.id, metrics.cost_micros, metrics.conversions_value FROM campaign"+where,a.via,1)
+   if(q.truncated||q.rows.length>ids.size)throw Error('Partial daily data')
+   for(const r of q.rows){
+    const id=String(r.campaign?.id)
+    if(!ids.has(id)||daily[id])throw Error('Unexpected daily report')
+    daily[id]={cost:metric(r.metrics?.costMicros)/1e6,value:metric(r.metrics?.conversionsValue),installs:null}
    }
+  }catch{
+   for(const id of Object.keys(daily))delete daily[id]
+   warnings.push('Báo cáo chi phí hoặc giá trị chuyển đổi chưa đầy đủ. Bỏ qua các quy tắc trong lượt này.')
   }
-  if((s.spike.enabled||s.noRevenue.enabled)&&w.cutoff>0){
+  if(s.zeroInstalls.enabled&&Object.keys(daily).length){
    try{
-    const r=await this.search(a.id,"SELECT campaign.id, segments.date, segments.hour, metrics.cost_micros, metrics.conversions_value FROM campaign"+where+" AND segments.date IN ('"+w.today+"','"+w.previous+"') AND segments.hour < "+w.cutoff+" LIMIT 4401",a.via,1)
-    if(r.truncated||r.rows.length>4400)throw Error('Partial hourly report')
-    const seen=new Set<string>(),zero=():DailyMetric=>({cost:0,value:0,conversions:0,installs:null})
-    for(const row of r.rows){const id=String(row.campaign?.id),date=row.segments?.date,hour=Number(row.segments?.hour??0),k=id+'|'+date+'|'+hour;if(!ids.has(id)||![w.today,w.previous].includes(date)||!Number.isInteger(hour)||hour<0||hour>=w.cutoff||seen.has(k))throw Error('Unexpected hourly report');seen.add(k)
-     const h=hourly[id]||={current:zero(),baseline:zero()},m=date===w.today?h.current:h.baseline,v=read(row);m.cost+=v.cost;m.value+=v.value
+    const q=await this.search(a.id,"SELECT campaign.id, segments.conversion_action_category, metrics.all_conversions FROM campaign"+where+" AND segments.conversion_action_category = DOWNLOAD",a.via,1)
+    if(q.truncated||q.rows.length>ids.size)throw Error('Partial install report')
+    const counts=new Map<string,number>()
+    for(const r of q.rows){
+     const id=String(r.campaign?.id)
+     if(!ids.has(id)||r.segments?.conversionActionCategory!=='DOWNLOAD'||counts.has(id))throw Error('Unexpected install report')
+     counts.set(id,metric(r.metrics?.allConversions))
     }
-   }catch{for(const id of Object.keys(hourly))delete hourly[id];warnings.push('Hourly cost/value unavailable/partial: spend spike and no value rules skipped.')}
+    for(const [id,m] of Object.entries(daily))m.installs=counts.get(id)??0
+   }catch{
+    warnings.push('Báo cáo install (conversion loại Download) chưa đầy đủ. Bỏ qua quy tắc chi tiền chưa có install.')
+   }
   }
   return data
  }

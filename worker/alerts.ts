@@ -65,9 +65,11 @@ export async function alertStatus(e:AlertsEnv,u:User,id:string):Promise<AlertSta
  const [v,row]=await Promise.all([verify(e,u,id),getSub(e,id)]),owned=!!row&&row.user_id===u.id&&row.email===u.email&&row.subject===v.subject
  const team=await verifiedTeam(e,u,v.account,v.client)
  const events=owned?(await e.DB.prepare('SELECT id,created_at,status,count,summary,error FROM alert_events WHERE customer_id=? AND user_id=? AND email=? ORDER BY created_at DESC LIMIT 30').bind(id,u.id,u.email).all<EventRow>()).results.map(toEvent):[]
- const stored=owned?addAlertDefaults(JSON.parse(row!.settings)):alertDefaults()
+ const saved=owned?JSON.parse(row!.settings):null
+ const rulesChanged=owned&&saved?.ruleVersion!==2
+ const stored=owned?addAlertDefaults(saved):alertDefaults()
  if(!validSettings(stored))throw new RuleError('Saved monitoring settings are invalid.',409)
- return {configured:botConfigured(e),tokenConfigured:tokenConfigured(e),scheduledEnabled:e.ALERTS_ENABLED==='true',destinationChanged:!!row&&row.destination_hash!==await destination(e),owner:row?.email||null,verifiedEmails:team.emails,teamPartial:team.partial,owned,settings:stored,revision:owned?row!.revision:0,currency:v.account.currency,timeZone:v.account.timeZone,nextDue:owned&&row!.enabled?row!.next_due:null,lastRun:owned?row!.last_run:null,lastStatus:owned?(row!.last_status==='RUNNING'&&row!.lease_until<Date.now()?'INTERRUPTED':row!.last_status):'',lastError:owned?row!.last_error:'',events,isAdmin:u.role==='Admin'}
+ return {configured:botConfigured(e),tokenConfigured:tokenConfigured(e),scheduledEnabled:e.ALERTS_ENABLED==='true',destinationChanged:!!row&&row.destination_hash!==await destination(e),rulesChanged,owner:row?.email||null,verifiedEmails:team.emails,teamPartial:team.partial,owned,settings:stored,revision:owned?row!.revision:0,currency:v.account.currency,timeZone:v.account.timeZone,nextDue:owned&&stored.enabled?row!.next_due:null,lastRun:owned?row!.last_run:null,lastStatus:owned?(row!.last_status==='RUNNING'&&row!.lease_until<Date.now()?'INTERRUPTED':row!.last_status):'',lastError:owned?row!.last_error:'',events,isAdmin:u.role==='Admin'}
 }
 export async function saveAlertSettings(e:AlertsEnv,u:User,body:any,audit:Audit){
  const id=checkId(body?.customerId),s=addAlertDefaults(body?.settings)
@@ -106,7 +108,7 @@ export async function previewAlerts(e:AlertsEnv,u:User,body:any){
  const incoming=addAlertDefaults(body?.settings)
  if(!validSettings(incoming))throw new RuleError('Invalid alert settings')
  const v=await verify(e,u,id),settings=cleanSettings(incoming),data=await v.client.alertMetrics(v.account,settings,Date.now())
- return {matches:evaluateAlerts(data,settings).filter(x=>x.bad).slice(0,30),warnings:data.warnings,campaignCount:data.campaigns.length,day:data.day,today:data.today,cutoff:data.cutoff,currency:data.currency,timeZone:data.timeZone}
+ return {matches:evaluateAlerts(data,settings).filter(x=>x.bad).slice(0,30),warnings:data.warnings,campaignCount:data.campaigns.length,day:data.day,currency:data.currency,timeZone:data.timeZone}
 }
 const until=(e:AlertsEnv,key:string,now:number,ms:number)=>e.DB.prepare('INSERT INTO alert_scheduler_guard(id,until_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET until_at=excluded.until_at WHERE alert_scheduler_guard.until_at<=?').bind(key,now+ms,now).run()
 async function telegram(e:AlertsEnv,method:'sendMessage'|'getUpdates',body:unknown){
@@ -160,7 +162,7 @@ export async function runScheduledAlerts(e:AlertsEnv,now=Date.now()){
  if(e.ALERTS_ENABLED!=='true'||!botConfigured(e)||!configured(e))return {status:'DISABLED'}
  // Durable guard stops duplicate cron invocations (including concurrent retries).
  if(!(await until(e,'cron',now,110000)).meta.changes)return {status:'BUSY'}
- const sub=await e.DB.prepare('SELECT * FROM alert_subscriptions WHERE enabled=1 AND next_due<=? AND lease_until<=? ORDER BY next_due,customer_id LIMIT 1').bind(now,now).first<Sub>()
+ const sub=await e.DB.prepare("SELECT * FROM alert_subscriptions WHERE enabled=1 AND next_due<=? AND lease_until<=? AND CASE WHEN json_valid(settings) THEN json_extract(settings,'$.ruleVersion')=2 ELSE 0 END ORDER BY next_due,customer_id LIMIT 1").bind(now,now).first<Sub>()
  if(!sub)return {status:'NO_DUE'}
  let s:unknown;try{s=addAlertDefaults(JSON.parse(sub.settings))}catch{return {status:'INVALID'}}
  if(!validSettings(s))return {status:'INVALID'}

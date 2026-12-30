@@ -20,9 +20,9 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{modules:true,script:
  if(q.includes('FROM customer LIMIT'))return Response.json({results:[{customer:{id,descriptiveName:'Test UA',currencyCode:'USD',timeZone:'Asia/Bangkok',manager:false,status:'ENABLED'}}]})
  if(q.includes('campaign_budget.amount_micros'))return Response.json({results:[{campaign:{id:campaignId,name:'CPI test',status:'ENABLED',appCampaignSetting:{appId:'com.test.app',appStore:'GOOGLE_APP_STORE',biddingStrategyGoalType:'OPTIMIZE_INSTALLS_TARGET_INSTALL_COST'},biddingStrategyType:'TARGET_CPA',targetCpa:{targetCpaMicros:'200000'},campaignBudget:'customers/'+id+'/campaignBudgets/11'},campaignBudget:{amountMicros:'100000000',explicitlyShared:false,period:'DAILY'}}]})
  const w=reportWindows(Date.now(),'Asia/Bangkok',3)
- if(q.includes('metrics.biddable_app_install_conversions'))return Response.json({results:[{campaign:{id:campaignId},segments:{date:w.day},metrics:{biddableAppInstallConversions:25}}]})
+ if(q.includes('metrics.all_conversions'))return Response.json({results:[{campaign:{id:campaignId},segments:{conversionActionCategory:'DOWNLOAD'},metrics:{allConversions:25}}]})
  if(q.includes('segments.hour'))return Response.json({results:[]})
- if(q.includes('metrics.cost_micros'))return Response.json({results:[{campaign:{id:campaignId},segments:{date:w.day},metrics:{costMicros:'100000000',conversionsValue:0,conversions:25}}]})
+ if(q.includes('metrics.cost_micros'))return Response.json({results:[{campaign:{id:campaignId},segments:{date:w.day},metrics:{costMicros:'101000000',conversionsValue:0,conversions:25}}]})
  throw Error('Unexpected synthetic query '+q)
 }}]}))
 try{
@@ -41,12 +41,23 @@ try{
  const settings={...alertDefaults(),enabled:true}
  const payload={customerId:id,settings,revision:0}
  assert.equal((await call(1,'save',payload)).status,400)
- const p=await call(1,'preview',{customerId:id,settings});assert.equal(p.status,200,JSON.stringify(p));assert.equal(p.body.matches[0].rule,'highCpi');assert.equal(messages.length,1)
+ const p=await call(1,'preview',{customerId:id,settings});assert.equal(p.status,200,JSON.stringify(p));assert.equal(p.body.matches[0].rule,'cpiBudget');assert.equal(messages.length,1)
  const saved=await call(1,'save',{...payload,consent:true});assert.equal(saved.status,200,JSON.stringify(saved))
  assert.equal((await call(2,'save',{...payload,consent:true})).status,409)
- const t=await tick();assert.equal(t.status,'SENT',JSON.stringify(t));assert.equal(messages.length,2);assert(messages[1].includes('High CPI'));for(const u of users.slice(0,2))assert(messages[1].includes('• '+u.email));assert(!messages[1].includes(users[2].email));assert.deepEqual(telegramBodies[1].entities.map(e=>messages[1].slice(e.offset,e.offset+e.length)),[users[0].email,users[1].email].sort())
+ const t=await tick();assert.equal(t.status,'SENT',JSON.stringify(t));assert.equal(messages.length,2);assert(messages[1].includes('CPI · Chi vượt ngân sách'));for(const u of users.slice(0,2))assert(messages[1].includes('• '+u.email));assert(!messages[1].includes(users[2].email));assert.deepEqual(telegramBodies[1].entities.map(e=>messages[1].slice(e.offset,e.offset+e.length)),[users[0].email,users[1].email].sort())
  assert.equal((await tick()).matches,0);assert.equal(messages.length,2)
  const hist=await call(1,'status?customerId='+id);assert.equal(hist.body.events[0].status,'SENT')
+ const {ruleVersion,...legacy}=settings
+ await db.prepare('UPDATE alert_subscriptions SET settings=?').bind(JSON.stringify({...legacy,noResults:{minSpend:35}})).run()
+ const upgrade=await call(1,'status?customerId='+id)
+ assert.equal(upgrade.body.rulesChanged,true)
+ assert.equal(upgrade.body.settings.enabled,false)
+ assert.equal(upgrade.body.settings.zeroInstalls.minSpend,35)
+ assert.equal(upgrade.body.events[0].status,'SENT')
+ assert.equal((await tick()).status,'NO_DUE')
+ assert.equal(messages.length,2)
+ const resaved=await call(1,'save',{...payload,revision:upgrade.body.revision,consent:true})
+ assert.equal(resaved.status,200,JSON.stringify(resaved))
  peerAccess=false;const revoked=await call(1,'status?customerId='+id);assert.deepEqual(revoked.body.verifiedEmails,[users[0].email]);assert.equal((await call(2,'status?customerId='+id)).status,403)
  campaignId='334';unknown=true
  assert.equal((await tick()).status,'UNKNOWN');assert.equal(messages.length,3);assert(!messages[2].includes(users[1].email))
