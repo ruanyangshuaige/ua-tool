@@ -171,7 +171,7 @@ async function api(req:Request,env:Env):Promise<Response>{
  }
  throw new RuleError('Not found',404)
 }
-export default {async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){if(_controller.scheduledTime%600000===0)ctx.waitUntil(scheduledSources(env).catch(()=>console.error("Spy sync failed")));if(_controller.scheduledTime%21600000===0)ctx.waitUntil(notifySpy(env).catch(()=>console.error("Spy notification failed")));ctx.waitUntil(runScheduledAlerts(env).catch(()=>console.error("Monitoring scheduler failed; check D1 migration and quota.")))},async fetch(req:Request,env:Env):Promise<Response>{
+export default {async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(scheduledSources(env).catch(()=>console.error("Spy sync failed")));if(Math.floor(_controller.scheduledTime/60000)%360===0)ctx.waitUntil(notifySpy(env).catch(()=>console.error("Spy notification failed")));ctx.waitUntil(runScheduledAlerts(env).catch(()=>console.error("Monitoring scheduler failed; check D1 migration and quota.")))},async fetch(req:Request,env:Env):Promise<Response>{
  try{if(new URL(req.url).pathname.startsWith('/api/'))return await api(req,env);return env.ASSETS.fetch(req)}
  catch(e){if(e instanceof RuleError)return json({error:e.message},e.status);console.error('UA workspace operation failed',e instanceof Error?e.message.slice(0,200):'unknown');return json({error:'Workspace unavailable. Check D1 binding, schema and free-plan limits.'},503)}
 }}

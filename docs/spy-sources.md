@@ -1,6 +1,6 @@
 # VIAPP • Đồng bộ quảng cáo thật
 
-Trong workspace live mở Campaigns → Creative Spy → Tracking → Nguồn dữ liệu tự động. Admin cấu hình, UA xem trạng thái và Explorer. Chưa bật lịch mặc định. Một truy vấn chung cho mỗi nguồn. Chạy một lần thay cấu hình và dừng lịch cũ. Bật lịch & chạy lấy lượt đầu ngay. Cron kiểm tra mỗi 10 phút, nên giờ thực tế có thể chậm hơn lịch khoảng 10 phút. Tắt lịch giữ dữ liệu đã nhập. Không thay đổi ngân sách hay cấu hình Google Ads.
+Trong workspace live mở Campaigns → Creative Spy → Tracking → Nguồn dữ liệu tự động. Admin cấu hình, UA xem trạng thái và Explorer. Chưa bật lịch mặc định. Một truy vấn chung cho mỗi nguồn. Chạy một lần thay cấu hình và dừng lịch cũ. Bật lịch & chạy lấy lượt đầu ngay. Cron kiểm tra mỗi 2 phút, nên giờ thực tế có thể chậm hơn lịch khoảng 2 phút. Tắt lịch giữ dữ liệu đã nhập. Không thay đổi ngân sách hay cấu hình Google Ads.
 
 Tối đa 10 bản ghi/lượt, chưa phân trang. Chỉ chọn từng quốc gia EU. Kiểm tra liên kết Nguồn trước khi sử dụng. Không lưu file media, không suy đoán ngôn ngữ (und = chưa rõ), app, vertical hoặc CPI/ROAS. Trùng nền tảng + URL + GEO chỉ mở rộng khoảng ngày, giữ mã app. Danh sách Theo dõi advertiser riêng dùng cho Telegram, không tạo truy vấn mới. Chỉ dùng dữ liệu theo phạm vi được phép, kiểm tra quyền xử lý nội bộ, thời hạn lưu và xóa trước khi bật lịch. Không tự gửi dữ liệu sang AI. Nếu đã bật Telegram và advertiser khớp, nội dung có thể được gửi tới nhóm theo cấu hình hiện tại.
 
